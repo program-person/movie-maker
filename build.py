@@ -67,7 +67,7 @@ class Job:
     def frame(self, s, sc_t, t):
         sc = self.script.scenes[s]
         img = Image.new("RGB", (W, H), BG)
-        d = ImageDraw.Draw(img)
+        d = ImageDraw.Draw(img, "RGBA")  # canvas の半透明図形に対応
         RENDERERS[sc.type](d, t, sc, sc_t["cues"], sc.credit or self.script.meta.credit)
         subtitle(d, t, sc_t["cues"], sc_t["durs"], sc.lines, GAP)
         fade = min(clamp(t / 0.2) if s > 0 else 1.0, clamp((sc_t["len"] - t) / 0.25))

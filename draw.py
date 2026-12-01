@@ -12,7 +12,7 @@ WARN = (230, 190, 90)
 CARD = (38, 37, 34)
 GRAY = (110, 108, 100)
 BLUE = (106, 155, 204)
-PALETTE = {"fg": FG, "sub": SUB, "acc": ACC, "warn": WARN, "gray": GRAY, "blue": BLUE}  # 台本の color 名 → RGB
+PALETTE = {"fg": FG, "sub": SUB, "acc": ACC, "warn": WARN, "gray": GRAY, "blue": BLUE, "card": CARD}  # 台本の color 名 → RGB
 X0, X1 = 70, 940            # 右側は TikTok のボタン列を避ける
 
 def _font_path(weight):

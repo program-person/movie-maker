@@ -66,7 +66,7 @@ class Meta(Strict):
 
 
 # 色は名前で指定する（実際の色は draw.PALETTE）
-Color = Literal["fg", "sub", "acc", "warn", "gray", "blue"]
+Color = Literal["fg", "sub", "acc", "warn", "gray", "blue", "card"]
 
 
 class Timed(Strict):
