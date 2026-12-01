@@ -180,6 +180,7 @@ end（締め。見出しなし）
 - エンジンの切り替え口（2026/9/30、ひが選択）：台本ではなく実行環境で決める（環境変数 `MOVIE_MAKER_VOICE_ENGINE`、未指定なら vv/ に CORE があれば core）。同じ台本を claude.ai と Windows の両方で使えるようにするため。`meta.voice.engine` は既存の台本を通すために残しているが、使っていない。どのエンジンで作ったかは kana.txt の先頭行に出す（manifest には入れない。エンジンが違っても wav と durations.json は同じ実行で作られるので、ずれは起きない）。
 - Windows のフォント（2026/9/30、ひが選択）：Linux と同じ Noto Sans CJK 2.004 の OTC を GitHub から取ってくる。文字幅をそろえて lint の判定を一致させるため。場所は環境変数 `MOVIE_MAKER_FONT_BOLD` / `MOVIE_MAKER_FONT_REGULAR` で変えられる。
 - Windows のセットアップ（2026/9/30、ひが選択）：setup.sh とは別に setup.ps1 を作る。Windows からは Linux 側の動作を確かめられないので、setup.sh には手を入れない。Python は `.venv` に入れる。
+- 描画の RGBA 対応と色名 card 追加（2026/12/01、canvas ステップ1）：build.Job.frame を ImageDraw.Draw(img, "RGBA") に変更し、draw.PALETTE と schema.Color に card を追加。Windows（Pillow 13.0.0・Noto Sans CJK）で samples/opus55_full.json 全9シーン・107コマ（0.5秒・中間・最後・各要素の出現途中）の変更前後が全画素一致、schema_negative 26/26・lint_negative 12/12 を確認。
 
 ---
 
