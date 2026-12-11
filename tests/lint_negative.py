@@ -51,15 +51,16 @@ print(f"{len(CASES) - ng}/{len(CASES)} 件を検出")
 
 # ---------- canvas ----------
 import build  # noqa: E402
+import draw  # noqa: E402
 
 demo = json.loads((ROOT / "samples/canvas_demo.json").read_text(encoding="utf-8"))
 LINES = [{"text": "ひとつめのセリフなのだ。", "speak": "ひとつめのセリフなのだ。"},
          {"text": "ふたつめのセリフなのだ。", "speak": "ふたつめのセリフなのだ。"}]
 
 
-def canvas_script(elements):
-    """見本の meta に、部品 elements だけを持つ canvas シーンを1つ付けた台本"""
-    return {"meta": demo["meta"], "scenes": [{"type": "canvas", "lines": LINES, "elements": elements}]}
+def canvas_script(elements, **scene):
+    """見本の meta に、部品 elements だけを持つ canvas シーンを1つ付けた台本（scene で lines・num・title を変える）"""
+    return {"meta": demo["meta"], "scenes": [{"type": "canvas", "lines": LINES, "elements": elements, **scene}]}
 
 
 def T(id, text, x, y, cue=0, **kw):
@@ -86,7 +87,11 @@ BOX = {"id": "box", "kind": "rect", "x": 100, "y": 500, "w": 300, "h": 100, "fil
 RING = {"id": "dot", "kind": "circle", "cx": 540, "cy": 800, "r": 150, "outline": "acc", "enter": {"cue": 0}}
 DRAFT = [[3.0, 3.0]]
 
-# (名前, 部品, mode, 実際の長さ, 期待：エラーか警告か, 期待するメッセージの一部)
+# 字幕の先頭の「、」は字幕の折り返し（draw.wrap_sub）が描かないので、行頭に出る「」」で確かめる
+SUB_HEAD = [{"text": "」から始まる字幕なのだ。", "speak": "から始まる字幕なのだ。"}, LINES[1]]
+SPEAK_EN = [{"text": "Claude なのだ。", "speak": "Claude なのだ。"}, LINES[1]]
+
+# (名前, 部品, mode, 実際の長さ, 期待：エラーか警告か, 期待するメッセージの一部[, シーンの変更])
 CANVAS = [
     ("文字が横にはみ出す", [T("t", "とても長い見出しの文字", 600, 600, maxw=1080)], "draft", None, "error",
      "部品 t: 「とても長い見出しの文字」 が横にはみ出し"),
@@ -117,17 +122,53 @@ CANVAS = [
      [{**BOX, "enter": {"cue": 0, "delay": 2.9, "dur": 0.5}, "moves": [{"cue": 1, "to": {"dy": 40}}]}], "actual", SHORT,
      "error", "moves[0] が前の enter の終わる前に始まる"),
     ("実際の長さで同時に出る2つの文字", SWAP_LATE, "actual", SHORT, "error", "部品 a と b"),
+    # レビュー（Antigravity、2026-12-11）で足したもの
+    ("リングのはみ出し", [{"id": "g", "kind": "ring", "cx": 900, "cy": 800, "r": 120, "width": 20, "value": 0.5,
+                          "color": "acc", "enter": {"cue": 0}}], "draft", None, "error", "部品 g: リング が横にはみ出し"),
+    ("部品の文字の行頭禁則", [T("t", "大事な\n、先に書く", 200, 600)], "draft", None, "warn", "部品 t: 行頭に「、」"),
+    # 折り返し（draw.wrap）は句読点を行頭に置かないので、count で行頭に来うるのは prefix の先頭
+    ("count の prefix の行頭禁則",
+     [{"id": "n", "kind": "text", "count": {"to": 12345, "prefix": "、約", "suffix": "円"}, "x": 200, "y": 600,
+       "size": 60, "enter": {"cue": 0}}], "draft", None, "warn", "部品 n: 行頭に「、」がある行「、約12345円」"),
+    ("字幕の行頭禁則", [T("t", "ふつうの文字", 200, 600)], "draft", None, "warn", "行頭に「」」がある行「」から始まる",
+     {"lines": SUB_HEAD}),
+    ("見出しの行頭禁則", [T("t", "ふつうの文字", 200, 600)], "draft", None, "warn", "行頭に「、」がある行「、先に書く」",
+     {"num": "01", "title": "大事なこと\n、先に書く"}),
+    ("speak の英字", [T("t", "ふつうの文字", 200, 600)], "draft", None, "warn", "lines[0].speak に英字 ['Claude']",
+     {"lines": SPEAK_EN}),
+    ("見出しと部品の文字が重なる（文の言い方）", [T("t", "見出しに重なる", 70, 250)], "actual", DRAFT, "error",
+     "の見出し と t:", {"num": "01", "title": "見出し"}),
 ]
 
 cng = 0
-for name, els, mode, durs, want, key in CANVAS:
-    errors, warns = run(canvas_script(els), mode, durs)
+for name, els, mode, durs, want, key, *scene in CANVAS:
+    errors, warns = run(canvas_script(els, **(scene[0] if scene else {})), mode, durs)
     hit = [m for m in (errors if want == "error" else warns) if key in m]
     if hit:
         print(f"[OK] canvas {name}: {hit[0]}")
     else:
         cng += 1
         print(f"[NG] canvas {name}: 見つからない（エラー {errors[:2]} / 警告 {warns[:2]}）")
+
+# 見出しの文字が見出しの線にかかると、仮の長さでもエラー（声の長さに関係ないため）。
+# いまの見出しの配置では文字の外接矩形が線にかからないので、見出しの描き方だけ差し替えて確かめる
+def _fake_header(d, t, num, title):
+    d.text((70, 320), title, font=draw.F(40))
+    d.rectangle([70, 340, 430, 346])
+
+
+_real_header, lint.header = lint.header, _fake_header
+try:
+    errors, warns = run(canvas_script([T("t", "ふつうの文字", 200, 600)], num="01", title="線にかかる見出し"), "draft", None)
+finally:
+    lint.header = _real_header
+hit = [m for m in errors if "見出しの線にかかる" in m]
+CANVAS_EXTRA = 1
+if hit:
+    print(f"[OK] canvas 見出しが線にかかる（仮の長さでもエラー）: {hit[0]}")
+else:
+    cng += 1
+    print(f"[NG] canvas 見出しが線にかかる: 見つからない（エラー {errors[:2]} / 警告 {warns[:2]}）")
 
 # 正常な例：エラーにも警告にもならない（警告も出ないことまで確かめる）
 NORMAL = [
@@ -173,6 +214,6 @@ else:
     cng += 1
     print(f"[NG] canvas scene の前で止まらない: {out[-300:]}")
 
-total = len(CANVAS) + len(NORMAL) + 1
+total = len(CANVAS) + CANVAS_EXTRA + len(NORMAL) + 1
 print(f"canvas: {total - cng}/{total} 件が期待どおり")
 sys.exit(1 if ng or cng else 0)

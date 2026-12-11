@@ -107,7 +107,9 @@ def _blend(c, bg, a):
 
 def count_text(c, g):
     """count の表示文字列。g は伸び具合（0〜1）"""
-    v = c.from_ + (c.to - c.from_) * clamp(g)
+    g = clamp(g)
+    # 端は値をそのまま使う（0.1→0.3 の 0.30000000000000004 のような小数の誤差を表示に出さない）
+    v = c.to if g >= 1 else c.from_ if g <= 0 else c.from_ + (c.to - c.from_) * g
     s = f"{v:,.{c.decimals}f}" if c.comma else f"{v:.{c.decimals}f}"
     if s.startswith("-") and float(s.replace(",", "")) == 0:
         s = s[1:]                    # -0 を出さない

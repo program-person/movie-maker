@@ -174,6 +174,16 @@ def _range_errors(what, box, where):
 
 # ---------- canvas（DESIGN.md 5.6） ----------
 SHAPE_NAME = {"rect": "四角", "ellipse": "円", "line": "線", "polygon": "矢じり", "arc": "リング"}
+HEAD = "見出し"           # 見出し（num と title、下線）を部品と並べて調べるときの名前
+
+
+def _who(eid):
+    """エラー文で部品を指す言い方（見出しは部品ではないので「部品」を付けない）"""
+    return HEAD if eid == HEAD else f"部品 {eid}"
+
+
+def _frame_name(rid):
+    return "見出しの線" if rid == HEAD else rid
 
 
 def _begin(m, cues):
@@ -233,10 +243,11 @@ def lint_canvas(script, s, cues, final):
         header(fixed, 1e4, sc.num, sc.title)
     credit_rec = Recorder()
     credit(credit_rec, cr)
-    head = [("見出し", it) for it in fixed.items]
+    head = [(HEAD, it) for it in fixed.items]
     subs, sub_top = _subtitles(sc)
+    sub_items = [it for items in subs for it in items]
 
-    for kind, box, txt, _ in fixed.items + credit_rec.items + [it for items in subs for it in items]:
+    for kind, box, txt, _ in fixed.items + credit_rec.items + sub_items:
         what = f"「{_short(txt)}」" if txt else "枠"
         for k, m in _range_errors(what, box, ""):
             single[("fixed", what, k)] = f"{tag}: {m}"
@@ -244,6 +255,21 @@ def lint_canvas(script, s, cues, final):
         if box[3] > sub_top:
             what = f"「{_short(txt)}」" if txt else "見出しの線"
             single[("fixed-sub", what)] = f"{tag}: {what} が字幕枠と重なる（下端 y {box[3]:.0f}、字幕枠の上端 {sub_top:.0f}）"
+    # 見出しの中どうし（num・title・下線）は声の長さに関係ないので、仮の長さのときからエラーにする
+    htexts = [it for it in fixed.items if it[0] == "text"]
+    for i in range(len(htexts)):
+        for j in range(i + 1, len(htexts)):
+            if _overlap(htexts[i][1], htexts[j][1]):
+                single[("head-text", i, j)] = f"{tag}: 見出しの「{_short(htexts[i][2])}」と「{_short(htexts[j][2])}」が重なる"
+    for _, box, txt, _ in htexts:
+        for _, rb, _, _ in (it for it in fixed.items if it[0] == "rect"):
+            if _overlap(box, rb) and not _inside(box, rb):
+                single[("head-line", txt)] = (f"{tag}: 見出しの「{_short(txt)}」が見出しの線にかかる（文字 y {box[1]:.0f}〜{box[3]:.0f}、"
+                                              f"線 y {rb[1]:.0f}〜{rb[3]:.0f}）")
+    # 行頭禁則：見出しと字幕（部品の文字は下で落ち着いた時刻ごとに調べる）
+    for kind, box, txt, _ in fixed.items + sub_items:
+        if txt and txt[0] in NO_HEAD:
+            warns.setdefault(("head-fixed", txt), f"{tag}: 行頭に「{txt[0]}」がある行「{_short(txt)}」")
 
     # 1) 動きの順番：前の動きが終わってから次が始まる（cue が違う場合はここで初めて分かる）
     for el in sc.elements:
@@ -283,21 +309,23 @@ def lint_canvas(script, s, cues, final):
         for i in range(len(texts)):
             for j in range(i + 1, len(texts)):
                 (ea, a), (eb, b) = texts[i], texts[j]
-                if ea != eb and _overlap(a[1], b[1]):
+                if ea != eb and _overlap(a[1], b[1]):      # 見出しの中どうしは上で調べた
                     key = ("text", *sorted([ea, eb]))
-                    pair.setdefault(key, f"{tag} の部品 {ea} と {eb}: 「{_short(a[2])}」と「{_short(b[2])}」が重なる{when}")
+                    pair.setdefault(key, f"{tag} の{_who(ea)} と {eb}: 「{_short(a[2])}」と「{_short(b[2])}」が重なる{when}")
         rects = [(eid, it) for eid, it in head + shown if it[0] == "rect"]
         circles = [(eid, it) for eid, it in shown if it[0] == "ellipse"]
         for eid, (_, box, txt, _) in texts:
             for rid, (_, rb, _, _) in rects:
+                if eid == rid == HEAD:                   # 見出しの中どうしは上で調べた
+                    continue
                 if _overlap(box, rb) and not _inside(box, rb):
                     pair.setdefault(("rect", eid, rid),
-                                    f"{tag} の部品 {eid}: 「{_short(txt)}」が {rid} の枠からはみ出す（文字 y {box[1]:.0f}〜{box[3]:.0f}／"
+                                    f"{tag} の{_who(eid)}: 「{_short(txt)}」が {_frame_name(rid)} の枠からはみ出す（文字 y {box[1]:.0f}〜{box[3]:.0f}／"
                                     f"x {box[0]:.0f}〜{box[2]:.0f}、枠 y {rb[1]:.0f}〜{rb[3]:.0f}／x {rb[0]:.0f}〜{rb[2]:.0f}）{when}")
             for cid, (_, _, _, c) in circles:
                 if _circle_overlap(box, c) and not _circle_inside(box, c):
                     pair.setdefault(("circle", eid, cid),
-                                    f"{tag} の部品 {eid}: 「{_short(txt)}」が {cid} の円周をまたぐ（文字 y {box[1]:.0f}〜{box[3]:.0f}／"
+                                    f"{tag} の{_who(eid)}: 「{_short(txt)}」が {cid} の円周をまたぐ（文字 y {box[1]:.0f}〜{box[3]:.0f}／"
                                     f"x {box[0]:.0f}〜{box[2]:.0f}、円 中心 ({c[0]:.0f}, {c[1]:.0f}) 半径 {c[2]:.0f}）{when}")
 
     errors = list(single.values())
@@ -330,8 +358,10 @@ def recheck_report(script, tl):
 
 def lint(script):
     """声を作る前のチェック。canvas はセリフを仮に1つ3秒とした時刻で調べる"""
-    from build import draft_timeline          # build は lint を使うので、ここで読み込む
-    tl, _ = draft_timeline(script)
+    tl = None
+    if any(sc.type == "canvas" for sc in script.scenes):
+        from build import draft_timeline      # canvas があるときだけ（build は lint を使うので、ここで読み込む）
+        tl, _ = draft_timeline(script)
     errors, warns = [], []
     for s, sc in enumerate(script.scenes):
         if sc.type == "canvas":
