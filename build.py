@@ -7,6 +7,7 @@
   python3 build.py verify  台本.json <出力.mp4>   # 描画後チェック（コマ数・長さ・音量）
   python3 build.py all     台本.json <出力.mp4>   # 短い台本なら一括
   python3 build.py preview 台本.json <番号> <秒> <出力.png>
+  python3 build.py sheet   台本.json <番号> <出力.png> [--draft]   # シーンのコマを1枚に並べる
 
 作業ファイルは build/<台本名>/ に置く。
 """
@@ -95,6 +96,51 @@ def recheck(job):
     tl, _ = job.timeline()
     if not lint.recheck_report(job.script, tl):
         sys.exit("描画前の再チェック（実際の声の長さ）でエラー。台本を直してください。")
+
+
+SHEET_COLS, SHEET_MAX, SHEET_SCALE, SHEET_GAP = 4, 12, 4, 6
+SHEET_AFTER_CUE, SHEET_TAIL = 1.0, 0.3   # セリフ開始の何秒後を見るか／最後のコマを長さの何秒前にするか
+
+
+def sheet_frames(sc, sc_t):
+    """sheet に並べるコマの番号（DESIGN.md 5.7）。各セリフの開始 + 1.0 秒、canvas なら落ち着いた時刻、
+    シーンの最後（長さ − 0.3 秒）。0〜最後に収めてコマ単位に丸め、重なりは1つにし、12を超えたら間引く"""
+    last = sc_t["len"] - SHEET_TAIL
+    ts = [c + SHEET_AFTER_CUE for c in sc_t["cues"]] + [last]
+    if sc.type == "canvas":
+        import lint
+        ts += lint.settle_times(sc, sc_t["cues"])
+    hi = int(round(last * FPS))
+    idx = sorted({min(max(int(round(t * FPS)), 0), hi) for t in ts})
+    if len(idx) > SHEET_MAX:                 # 最初と最後を残して等間隔に選ぶ
+        n = len(idx) - 1
+        idx = [idx[round(k * n / (SHEET_MAX - 1))] for k in range(SHEET_MAX)]
+    return idx
+
+
+def cmd_sheet(job, s, out, draft):
+    from draw import F
+    tl, _ = draft_timeline(job.script) if draft else job.timeline()
+    sc_t = tl[s]
+    idx = sheet_frames(job.script.scenes[s], sc_t)
+    tw, th = W // SHEET_SCALE, H // SHEET_SCALE
+    rows = -(-len(idx) // SHEET_COLS)
+    sheet = Image.new("RGB", (SHEET_COLS * tw + (SHEET_COLS - 1) * SHEET_GAP,
+                              rows * th + (rows - 1) * SHEET_GAP), (70, 70, 66))
+    font = F(22)
+    for k, i in enumerate(idx):
+        tile = job.frame(s, sc_t, i / FPS).resize((tw, th), Image.LANCZOS)
+        d = ImageDraw.Draw(tile)
+        label = f"{i / FPS:.2f}s"
+        x0, y0, x1, y1 = d.textbbox((8, 6), label, font=font)
+        d.rectangle((x0 - 6, y0 - 4, x1 + 6, y1 + 4), fill=(0, 0, 0))
+        d.text((8, 6), label, font=font, fill=(255, 255, 255))
+        r, c = divmod(k, SHEET_COLS)
+        sheet.paste(tile, (c * (tw + SHEET_GAP), r * (th + SHEET_GAP)))
+    sheet.save(out)
+    mode = "仮の長さ（セリフ1つ 3秒）" if draft else "合成済みの声の長さ"
+    print(f"sheet scene {s} ({job.script.scenes[s].type}) {sc_t['len']:.2f}s / {mode} / {len(idx)} コマ "
+          f"[{', '.join(f'{i / FPS:.2f}' for i in idx)}] → {out}")
 
 
 def cmd_voice(job):
@@ -238,5 +284,8 @@ if __name__ == "__main__":
     elif cmd == "preview":
         tl, _ = job.timeline(); s = int(rest[0])
         job.frame(s, tl[s], float(rest[1])).save(rest[2])
+    elif cmd == "sheet":
+        args = [a for a in rest if a != "--draft"]
+        cmd_sheet(job, int(args[0]), args[1], "--draft" in rest)
     else:
         sys.exit(__doc__)
