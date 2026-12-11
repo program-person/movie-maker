@@ -1,5 +1,9 @@
-"""わざと壊した台本を lint が見つけるかの確認。python3 tests/lint_negative.py"""
-import copy, json, sys
+"""わざと壊した台本を lint が見つけるかの確認。python3 tests/lint_negative.py
+
+前半は既存の7型、後半は canvas（DESIGN.md 5.6・6章ステップ3）。
+canvas は「声を作る前（仮の長さ）」と「描画の前の再チェック（実際の長さ）」の両方を確かめる。
+"""
+import copy, json, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -43,4 +47,173 @@ for name, mutate, want, key in CASES:
         ng += 1
         print(f"[NG] {name}: 見つからない（エラー {errors[:2]} / 警告 {warns[:2]}）")
 print(f"{len(CASES) - ng}/{len(CASES)} 件を検出")
-sys.exit(1 if ng else 0)
+
+
+# ---------- canvas ----------
+import build  # noqa: E402
+import draw  # noqa: E402
+
+demo = json.loads((ROOT / "samples/canvas_demo.json").read_text(encoding="utf-8"))
+LINES = [{"text": "ひとつめのセリフなのだ。", "speak": "ひとつめのセリフなのだ。"},
+         {"text": "ふたつめのセリフなのだ。", "speak": "ふたつめのセリフなのだ。"}]
+
+
+def canvas_script(elements, **scene):
+    """見本の meta に、部品 elements だけを持つ canvas シーンを1つ付けた台本（scene で lines・num・title を変える）"""
+    return {"meta": demo["meta"], "scenes": [{"type": "canvas", "lines": LINES, "elements": elements, **scene}]}
+
+
+def T(id, text, x, y, cue=0, **kw):
+    return {"id": id, "kind": "text", "text": text, "x": x, "y": y, "size": 48, "enter": {"cue": cue}, **kw}
+
+
+def run(d, mode, durs):
+    """mode: draft = 声を作る前の lint（仮の長さ）／actual = 描画の前の再チェック（実際の長さ durs）"""
+    sc = Script.model_validate(d)
+    if mode == "draft":
+        return lint.lint(sc)
+    tl, _ = build.make_timeline(durs)
+    return lint.recheck(sc, tl), []
+
+
+# 仮の長さ（3秒）なら別々、1つめのセリフが 1秒なら同時に出る2つの文字
+SWAP_LATE = [T("a", "先に出る文字", 200, 600, exit={"cue": 0, "delay": 2.0, "to": {"opacity": 0}}),
+             T("b", "後に出る文字", 200, 600, cue=1)]
+SHORT = [[1.0, 3.0]]
+# 前が消えてから次が出る（正常）
+SWAP_OK = [T("a", "先に出る文字", 200, 600, exit={"cue": 1, "dur": 0.4, "to": {"opacity": 0}}),
+           {**T("b", "後に出る文字", 200, 600), "enter": {"cue": 1, "delay": 0.4}}]
+BOX = {"id": "box", "kind": "rect", "x": 100, "y": 500, "w": 300, "h": 100, "fill": "card", "enter": {"cue": 0}}
+RING = {"id": "dot", "kind": "circle", "cx": 540, "cy": 800, "r": 150, "outline": "acc", "enter": {"cue": 0}}
+DRAFT = [[3.0, 3.0]]
+
+# 字幕の先頭の「、」は字幕の折り返し（draw.wrap_sub）が描かないので、行頭に出る「」」で確かめる
+SUB_HEAD = [{"text": "」から始まる字幕なのだ。", "speak": "から始まる字幕なのだ。"}, LINES[1]]
+SPEAK_EN = [{"text": "Claude なのだ。", "speak": "Claude なのだ。"}, LINES[1]]
+
+# (名前, 部品, mode, 実際の長さ, 期待：エラーか警告か, 期待するメッセージの一部[, シーンの変更])
+CANVAS = [
+    ("文字が横にはみ出す", [T("t", "とても長い見出しの文字", 600, 600, maxw=1080)], "draft", None, "error",
+     "部品 t: 「とても長い見出しの文字」 が横にはみ出し"),
+    ("四角が字幕枠と重なる", [{**BOX, "y": 1200, "h": 200}], "draft", None, "error", "部品 box: 四角 が字幕枠と重なる"),
+    ("文字の重なり（仮の長さ：警告）", [T("a", "重なる文字", 200, 600), T("b", "重なる文字", 220, 610)], "draft", None,
+     "warn", "「重なる文字」と「重なる文字」が重なる"),
+    ("文字の重なり（実際の長さ：エラー）", [T("a", "重なる文字", 200, 600), T("b", "重なる文字", 220, 610)], "actual", DRAFT,
+     "error", "「重なる文字」と「重なる文字」が重なる"),
+    ("四角の枠またぎ（警告）", [BOX, T("t", "枠をまたぐ文字", 300, 520)], "draft", None, "warn", "box の枠からはみ出す"),
+    ("四角の枠またぎ（エラー）", [BOX, T("t", "枠をまたぐ文字", 300, 520)], "actual", DRAFT, "error", "box の枠からはみ出す"),
+    # 文字は円の外接矩形（390〜690, 650〜950）の中にあるが、右上の角が円の外に出る
+    ("円周またぎ（警告）", [RING, {**T("t", "あ", 640, 700), "size": 40, "anchor": "mm"}], "draft", None, "warn",
+     "dot の円周をまたぐ"),
+    ("円周またぎ（エラー）", [RING, {**T("t", "あ", 640, 700), "size": 40, "anchor": "mm"}], "actual", DRAFT, "error",
+     "dot の円周をまたぐ"),
+    # 線（太さ 10）は y 155〜165 で収まるが、矢じり（幅は太さの3倍）が上に出る
+    ("矢じりのはみ出し", [{"id": "arw", "kind": "line", "points": [[300, 160], [700, 160]], "color": "sub", "width": 10,
+                          "arrow": True, "enter": {"cue": 0}}], "draft", None, "error", "部品 arw: 矢じり が縦にはみ出し"),
+    ("moves のあとのはみ出し", [{**BOX, "moves": [{"cue": 1, "to": {"dx": 600}}]}], "draft", None, "error",
+     "部品 box: 四角 が横にはみ出し"),
+    ("count の増えきったあとのはみ出し",
+     [{"id": "n", "kind": "text", "count": {"to": 123456789, "comma": True}, "x": 700, "y": 600, "size": 60,
+       "enter": {"cue": 0, "dur": 1.0}}], "draft", None, "error", "部品 n: 「123,456,789」 が横にはみ出し"),
+    ("cue をまたぐ動きの順番（仮の長さ：警告）",
+     [{**BOX, "enter": {"cue": 0, "delay": 2.9, "dur": 0.5}, "moves": [{"cue": 1, "to": {"dy": 40}}]}], "draft", None,
+     "warn", "moves[0] が前の enter の終わる前に始まる"),
+    ("cue をまたぐ動きの順番（実際の長さ：エラー）",
+     [{**BOX, "enter": {"cue": 0, "delay": 2.9, "dur": 0.5}, "moves": [{"cue": 1, "to": {"dy": 40}}]}], "actual", SHORT,
+     "error", "moves[0] が前の enter の終わる前に始まる"),
+    ("実際の長さで同時に出る2つの文字", SWAP_LATE, "actual", SHORT, "error", "部品 a と b"),
+    # レビュー（Antigravity、2026-12-11）で足したもの
+    ("リングのはみ出し", [{"id": "g", "kind": "ring", "cx": 900, "cy": 800, "r": 120, "width": 20, "value": 0.5,
+                          "color": "acc", "enter": {"cue": 0}}], "draft", None, "error", "部品 g: リング が横にはみ出し"),
+    ("部品の文字の行頭禁則", [T("t", "大事な\n、先に書く", 200, 600)], "draft", None, "warn", "部品 t: 行頭に「、」"),
+    # 折り返し（draw.wrap）は句読点を行頭に置かないので、count で行頭に来うるのは prefix の先頭
+    ("count の prefix の行頭禁則",
+     [{"id": "n", "kind": "text", "count": {"to": 12345, "prefix": "、約", "suffix": "円"}, "x": 200, "y": 600,
+       "size": 60, "enter": {"cue": 0}}], "draft", None, "warn", "部品 n: 行頭に「、」がある行「、約12345円」"),
+    ("字幕の行頭禁則", [T("t", "ふつうの文字", 200, 600)], "draft", None, "warn", "行頭に「」」がある行「」から始まる",
+     {"lines": SUB_HEAD}),
+    ("見出しの行頭禁則", [T("t", "ふつうの文字", 200, 600)], "draft", None, "warn", "行頭に「、」がある行「、先に書く」",
+     {"num": "01", "title": "大事なこと\n、先に書く"}),
+    ("speak の英字", [T("t", "ふつうの文字", 200, 600)], "draft", None, "warn", "lines[0].speak に英字 ['Claude']",
+     {"lines": SPEAK_EN}),
+    ("見出しと部品の文字が重なる（文の言い方）", [T("t", "見出しに重なる", 70, 250)], "actual", DRAFT, "error",
+     "の見出し と t:", {"num": "01", "title": "見出し"}),
+]
+
+cng = 0
+for name, els, mode, durs, want, key, *scene in CANVAS:
+    errors, warns = run(canvas_script(els, **(scene[0] if scene else {})), mode, durs)
+    hit = [m for m in (errors if want == "error" else warns) if key in m]
+    if hit:
+        print(f"[OK] canvas {name}: {hit[0]}")
+    else:
+        cng += 1
+        print(f"[NG] canvas {name}: 見つからない（エラー {errors[:2]} / 警告 {warns[:2]}）")
+
+# 見出しの文字が見出しの線にかかると、仮の長さでもエラー（声の長さに関係ないため）。
+# いまの見出しの配置では文字の外接矩形が線にかからないので、見出しの描き方だけ差し替えて確かめる
+def _fake_header(d, t, num, title):
+    d.text((70, 320), title, font=draw.F(40))
+    d.rectangle([70, 340, 430, 346])
+
+
+_real_header, lint.header = lint.header, _fake_header
+try:
+    errors, warns = run(canvas_script([T("t", "ふつうの文字", 200, 600)], num="01", title="線にかかる見出し"), "draft", None)
+finally:
+    lint.header = _real_header
+hit = [m for m in errors if "見出しの線にかかる" in m]
+CANVAS_EXTRA = 1
+if hit:
+    print(f"[OK] canvas 見出しが線にかかる（仮の長さでもエラー）: {hit[0]}")
+else:
+    cng += 1
+    print(f"[NG] canvas 見出しが線にかかる: 見つからない（エラー {errors[:2]} / 警告 {warns[:2]}）")
+
+# 正常な例：エラーにも警告にもならない（警告も出ないことまで確かめる）
+NORMAL = [
+    ("入れ替わりで出る2つの文字（仮の長さ）", SWAP_OK, "draft", None),
+    ("入れ替わりで出る2つの文字（実際の長さが短い）", SWAP_OK, "actual", [[0.6, 0.6]]),
+    ("入れ替わりで出る2つの文字（実際の長さが長い）", SWAP_OK, "actual", [[6.0, 6.0]]),
+    ("仮の長さでは別々の2つの文字", SWAP_LATE, "draft", None),
+    ("円の内側に収まる文字", [RING, {**T("t", "円の中", 540, 800), "anchor": "mm"}], "actual", DRAFT),
+    ("下から画面に入ってくる文字（動きの途中は調べない）",
+     [{**T("t", "入ってくる", 200, 600), "enter": {"cue": 0, "from": {"dy": 1400}}}], "draft", None),
+]
+for name, els, mode, durs in NORMAL:
+    errors, warns = run(canvas_script(els), mode, durs)
+    if errors or warns:
+        cng += 1
+        print(f"[NG] canvas 正常 {name}: エラー {errors[:2]} / 警告 {warns[:2]}")
+    else:
+        print(f"[OK] canvas 正常 {name}: エラー・警告なし")
+
+
+# scene の前で止まるか（build.py scene を実際に呼ぶ。声の合成は仮の manifest と durations で代わりにする）
+def scene_stops(elements, durs):
+    tmp = Path(tempfile.mkdtemp())
+    path = tmp / "_lint_negative_tmp.json"
+    path.write_text(json.dumps(canvas_script(elements), ensure_ascii=False), encoding="utf-8")
+    job = build.Job(str(path))
+    try:
+        job.voice.mkdir(parents=True, exist_ok=True)
+        (job.voice / "manifest.json").write_text(json.dumps(job.manifest(), ensure_ascii=False), encoding="utf-8")
+        (job.voice / "durations.json").write_text(json.dumps(durs))
+        r = subprocess.run([sys.executable, str(ROOT / "build.py"), "scene", str(path), "0"], capture_output=True,
+                           text=True, encoding="utf-8", errors="replace")
+        return r.returncode != 0 and not (job.dir / "seg_0.mp4").exists(), (r.stdout + r.stderr).strip()
+    finally:
+        shutil.rmtree(job.dir, ignore_errors=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+ok, out = scene_stops(SWAP_LATE, SHORT)
+if ok and "描画前の再チェック" in out:
+    print(f"[OK] canvas scene の前で止まる: {out.splitlines()[-1]}")
+else:
+    cng += 1
+    print(f"[NG] canvas scene の前で止まらない: {out[-300:]}")
+
+total = len(CANVAS) + CANVAS_EXTRA + len(NORMAL) + 1
+print(f"canvas: {total - cng}/{total} 件が期待どおり")
+sys.exit(1 if ng or cng else 0)

@@ -33,6 +33,29 @@ TP_MARGIN = 0.5      # AAC 変換でピークが少し上がる分（実測 +0.2
 LUFS_TOL = 1.0       # verify で許容するラウドネスのずれ（LU）
 
 
+DRAFT_DUR = 3.0      # 声を作る前に使う、セリフ1つの仮の長さ（秒）。lint と sheet --draft（DESIGN.md 5.6・5.7）
+
+
+def make_timeline(durs):
+    """セリフの長さ（シーンごとの秒数の列）から、各シーンの開始・長さ・コマ数・cue の時刻を出す"""
+    out, tg = [], 0.0
+    last = len(durs) - 1
+    for s, ds in enumerate(durs):
+        cues, t = [], FIRST_PRE if s == 0 else PRE
+        for du in ds:
+            cues.append(t); t += du + GAP
+        length = t - GAP + (LAST_POST if s == last else POST)
+        n = int(round(length * FPS))            # フレーム単位に丸めてから開始時刻を積む
+        out.append({"start": tg, "len": n / FPS, "frames": n, "cues": cues, "durs": ds})
+        tg += n / FPS
+    return out, tg
+
+
+def draft_timeline(script):
+    """声を作る前の仮のタイムライン（セリフ1つ DRAFT_DUR 秒）"""
+    return make_timeline([[DRAFT_DUR] * len(sc.lines) for sc in script.scenes])
+
+
 class Job:
     def __init__(self, path):
         self.script = schema.load(path)
@@ -52,28 +75,26 @@ class Job:
         return json.loads((self.voice / "durations.json").read_text())
 
     def timeline(self):
-        durs, out, tg = self.durations(), [], 0.0
-        last = len(durs) - 1
-        for s, ds in enumerate(durs):
-            cues, t = [], FIRST_PRE if s == 0 else PRE
-            for du in ds:
-                cues.append(t); t += du + GAP
-            length = t - GAP + (LAST_POST if s == last else POST)
-            n = int(round(length * FPS))            # フレーム単位に丸めてから開始時刻を積む
-            out.append({"start": tg, "len": n / FPS, "frames": n, "cues": cues, "durs": ds})
-            tg += n / FPS
-        return out, tg
+        return make_timeline(self.durations())
 
     def frame(self, s, sc_t, t):
         sc = self.script.scenes[s]
         img = Image.new("RGB", (W, H), BG)
-        d = ImageDraw.Draw(img)
+        d = ImageDraw.Draw(img, "RGBA")  # canvas の半透明図形に対応
         RENDERERS[sc.type](d, t, sc, sc_t["cues"], sc.credit or self.script.meta.credit)
         subtitle(d, t, sc_t["cues"], sc_t["durs"], sc.lines, GAP)
         fade = min(clamp(t / 0.2) if s > 0 else 1.0, clamp((sc_t["len"] - t) / 0.25))
         if fade < 1:
             img = Image.blend(Image.new("RGB", (W, H), BG), img, fade)
         return img
+
+
+def recheck(job):
+    """描画の前に、合成済みの実際の長さで canvas を調べ直す（DESIGN.md 5.6）。エラーなら描画しない"""
+    import lint
+    tl, _ = job.timeline()
+    if not lint.recheck_report(job.script, tl):
+        sys.exit("描画前の再チェック（実際の声の長さ）でエラー。台本を直してください。")
 
 
 def cmd_voice(job):
@@ -203,6 +224,7 @@ if __name__ == "__main__":
     elif cmd == "voice":
         cmd_voice(job)
     elif cmd == "scene":
+        recheck(job)
         cmd_scene(job, int(rest[0]))
     elif cmd == "finish":
         cmd_finish(job, rest[0])
@@ -210,6 +232,7 @@ if __name__ == "__main__":
         sys.exit(0 if cmd_verify(job, rest[0]) else 1)
     elif cmd == "all":
         cmd_voice(job)
+        recheck(job)
         for s in range(len(job.script.scenes)): cmd_scene(job, s)
         cmd_finish(job, rest[0])
     elif cmd == "preview":

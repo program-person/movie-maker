@@ -1,7 +1,7 @@
 """台本JSONのスキーマ定義
 
 対応する型：hook（つかみ）／list（箇条書き・注意点）／tier（位置づけ）／bars（棒グラフ）／
-price（料金の比較）／cards（数字を大きく見せる事例）／end（締め）
+price（料金の比較）／cards（数字を大きく見せる事例）／end（締め）／canvas（部品を自由に並べる。DESIGN.md 5章）
 型を増やすときは、Scene の Union に追加し、timed() で cue を持つ要素を返す。
 """
 from typing import Annotated, Literal, Optional, Union
@@ -66,7 +66,7 @@ class Meta(Strict):
 
 
 # 色は名前で指定する（実際の色は draw.PALETTE）
-Color = Literal["fg", "sub", "acc", "warn", "gray", "blue"]
+Color = Literal["fg", "sub", "acc", "warn", "gray", "blue", "card"]
 
 
 class Timed(Strict):
@@ -231,8 +231,193 @@ class EndScene(SceneBase):
     def timed(self): return _each("items", self.items)
 
 
+# ---------- canvas（DESIGN.md 5章） ----------
+class CStrict(Strict):
+    # canvas の数はすべて有限の値に限る（NaN・無限大を弾く。範囲のない count の値のため）
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+XPos = Annotated[int, Field(ge=0, le=1080)]
+YPos = Annotated[int, Field(ge=0, le=1920)]
+Ease = Literal["out", "in", "inout", "linear", "back"]
+MOVE_EPS = 1e-9          # 0.1 + 0.2 のような小数の誤差で「重なり」と判定しないための余裕
+
+
+class Pose(CStrict):
+    """部品の状態（書いたキーだけ使う。書かなかった値は基準の状態か直前の状態）"""
+    opacity: Optional[float] = Field(default=None, ge=0, le=1)
+    dx: Optional[int] = Field(default=None, ge=-1500, le=1500)
+    dy: Optional[int] = Field(default=None, ge=-1500, le=1500)
+    scale: Optional[float] = Field(default=None, ge=0.2, le=3)
+
+    def given(self) -> dict:
+        return self.model_dump(exclude_none=True)
+
+
+class Motion(Timed):
+    """動き1つ：cue 番目のセリフ開始 + delay から dur 秒"""
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    dur: float = Field(default=0.5, ge=0, le=3)
+    ease: Ease = "out"
+
+
+class Enter(Motion):
+    from_: Pose = Field(default_factory=Pose, alias="from")   # 出る前の状態（from は Python の予約語）
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, populate_by_name=True)
+
+
+class Move(Motion):
+    to: Pose                                   # その動きのあとの状態
+
+    @model_validator(mode="after")
+    def check_to(self):
+        if not self.to.given():
+            raise ValueError("moves の to に opacity / dx / dy / scale のどれかを書いてください")
+        return self
+
+
+class Exit(Motion):
+    to: Pose = Field(default_factory=Pose)     # 書かなければ、直前の状態のまま終わりで消える
+
+
+class ElementBase(CStrict):
+    id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    enter: Enter
+    moves: list[Move] = Field(default_factory=list, max_length=3)
+    exit: Optional[Exit] = None
+
+    def motions(self) -> list[tuple[str, Motion]]:
+        """動きを起きる順に（enter → moves → exit）"""
+        out = [("enter", self.enter)] + [(f"moves[{i}]", m) for i, m in enumerate(self.moves)]
+        return out + ([("exit", self.exit)] if self.exit else [])
+
+    @model_validator(mode="after")
+    def check_order(self):
+        # 同じ cue の中は「次の開始 ≥ 前の終わり」をここで調べる。cue が違う場合は声の長さで決まるので lint（ステップ3）
+        ms = self.motions()
+        for (pn, p), (nn, n) in zip(ms, ms[1:]):
+            if n.cue < p.cue:
+                raise ValueError(f"{self.id}: {nn} の cue={n.cue} が前の {pn} の cue={p.cue} より小さい")
+            if n.cue == p.cue and n.delay + MOVE_EPS < p.delay + p.dur:
+                raise ValueError(f"{self.id}: {nn} が前の {pn} の終わる前に始まる"
+                                 f"（{pn} は delay {p.delay:g}+dur {p.dur:g}、{nn} は delay {n.delay:g}）")
+        return self
+
+
+class Count(CStrict):
+    """数字が増える表示（enter の間に from → to）"""
+    to: float
+    from_: float = Field(default=0.0, alias="from")
+    decimals: int = Field(default=0, ge=0, le=2)
+    prefix: Optional[str] = Field(default=None, min_length=1, max_length=8)
+    suffix: Optional[str] = Field(default=None, min_length=1, max_length=8)
+    comma: bool = False
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, populate_by_name=True)
+
+
+class TextEl(ElementBase):
+    kind: Literal["text"]
+    x: XPos
+    y: YPos
+    size: int = Field(ge=20, le=160)
+    text: Optional[str] = Field(default=None, min_length=1)
+    count: Optional[Count] = None
+    color: Color = "fg"
+    bold: bool = True
+    anchor: Literal["lt", "mt", "rt", "lm", "mm", "rm"] = "lt"
+    maxw: int = Field(default=870, ge=100, le=1080)
+    bg: Optional[Color] = None                 # None なら画面の背景
+
+    @model_validator(mode="after")
+    def check_body(self):
+        if (self.text is None) == (self.count is None):
+            raise ValueError(f"{self.id}: text と count はどちらか1つだけ書いてください")
+        return self
+
+
+class Shape(ElementBase):
+    fill: Optional[Color] = None
+    outline: Optional[Color] = None
+    width: int = Field(default=4, ge=1, le=20)  # 枠線の太さ（outline があるときだけ使う）
+    alpha: float = Field(default=1.0, ge=0.1, le=1)
+
+    @model_validator(mode="after")
+    def check_paint(self):
+        if self.fill is None and self.outline is None:
+            raise ValueError(f"{self.id}: fill か outline の少なくとも1つが必要")
+        return self
+
+
+class RectEl(Shape):
+    kind: Literal["rect"]
+    x: XPos
+    y: YPos
+    w: int = Field(ge=1, le=1080)
+    h: int = Field(ge=1, le=1920)
+    radius: int = Field(default=0, ge=0, le=60)
+    grow: Literal["none", "x", "y"] = "none"
+
+
+class CircleEl(Shape):
+    kind: Literal["circle"]
+    cx: XPos
+    cy: YPos
+    r: int = Field(ge=4, le=540)
+
+
+class LineEl(ElementBase):
+    kind: Literal["line"]
+    points: list[tuple[XPos, YPos]] = Field(min_length=2, max_length=20)
+    color: Color
+    width: int = Field(default=6, ge=2, le=30)
+    arrow: bool = False
+
+
+class RingEl(ElementBase):
+    kind: Literal["ring"]
+    cx: XPos
+    cy: YPos
+    r: int = Field(ge=20, le=540)
+    width: int = Field(ge=2)                   # 上限は r（下で調べる）
+    value: float = Field(ge=0, le=1)
+    color: Color
+    track: Optional[Color] = None
+
+    @model_validator(mode="after")
+    def check_width(self):
+        if self.width > self.r:
+            raise ValueError(f"{self.id}: width={self.width} が r={self.r} を超える")
+        return self
+
+
+Element = Annotated[Union[TextEl, RectEl, CircleEl, LineEl, RingEl], Field(discriminator="kind")]
+
+
+class CanvasScene(SceneBase):
+    """部品（文字・四角・円・線・リング）を座標と動きつきで並べる"""
+    type: Literal["canvas"]
+    num: Optional[str] = Field(default=None, pattern=r"^\d{2}$")
+    title: Optional[str] = Field(default=None, min_length=1)
+    elements: list[Element] = Field(min_length=1, max_length=40)
+
+    def timed(self):
+        return [(f"elements[{e.id}].{name}", m) for e in self.elements for name, m in e.motions()]
+
+    @model_validator(mode="after")
+    def check_canvas(self):
+        if (self.num is None) != (self.title is None):
+            raise ValueError("num と title は両方書くか、両方書かないか")
+        seen = set()
+        for e in self.elements:
+            if e.id in seen:
+                raise ValueError(f"部品の id「{e.id}」が重複")
+            seen.add(e.id)
+        return self
+
+
 # type の値を見て、どのクラスで検証するかを決める（discriminated union）
-Scene = Annotated[Union[HookScene, ListScene, TierScene, BarsScene, PriceScene, CardsScene, EndScene],
+Scene = Annotated[Union[HookScene, ListScene, TierScene, BarsScene, PriceScene, CardsScene, EndScene,
+                        CanvasScene],
                   Field(discriminator="type")]
 
 
