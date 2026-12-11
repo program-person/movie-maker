@@ -1,0 +1,122 @@
+{
+  "meta": {
+    "title": "canvas 型の見本",
+    "format": "vertical",
+    "voice": {
+      "engine": "core",
+      "style_id": 3,
+      "speed": 1.25
+    },
+    "credit": "見本：canvas 型の部品と動き",
+    "sources": [
+      {
+        "label": "movie-maker の設計書（DESIGN.md）",
+        "url": "https://github.com/program-person/movie-maker"
+      }
+    ]
+  },
+  "scenes": [
+    {
+      "type": "canvas",
+      "num": "01",
+      "title": "見本：仕事の流れ",
+      "lines": [
+        {
+          "text": "canvas なら、流れ図も描けるのだ。",
+          "speak": "キャンバスなら、流れ図も描けるのだ。"
+        },
+        {
+          "text": "まず人が頼んで、AIが下書きを作るのだ。",
+          "speak": "まず人が頼んで、エーアイが下書きを作るのだ。"
+        },
+        {
+          "text": "最後は人が確かめて、仕上げるのだ。",
+          "speak": "最後は人が確かめて、仕上げるのだ。"
+        }
+      ],
+      "elements": [
+        {"id": "intro", "kind": "text", "text": "人とAIの分担", "x": 70, "y": 380, "size": 34, "color": "sub", "bold": false, "enter": {"cue": 0, "from": {"opacity": 0, "dx": -60}}, "exit": {"cue": 2, "dur": 0.3, "ease": "in", "to": {"opacity": 0}}},
+        {"id": "ask", "kind": "rect", "x": 90, "y": 450, "w": 360, "h": 160, "radius": 24, "fill": "card", "outline": "acc", "width": 4, "enter": {"cue": 1, "from": {"opacity": 0, "dy": 40}}},
+        {"id": "ask_t", "kind": "text", "text": "人が頼む", "x": 270, "y": 530, "anchor": "mm", "size": 48, "bg": "card", "enter": {"cue": 1, "delay": 0.1, "from": {"opacity": 0, "dy": 40}}},
+        {"id": "arrow1", "kind": "line", "points": [[450, 530], [740, 530], [740, 640]], "color": "sub", "width": 8, "arrow": true, "enter": {"cue": 1, "delay": 0.6, "dur": 0.6, "ease": "linear"}},
+        {"id": "draft", "kind": "rect", "x": 560, "y": 660, "w": 360, "h": 160, "radius": 24, "fill": "card", "outline": "blue", "width": 4, "enter": {"cue": 1, "delay": 1.2, "from": {"opacity": 0, "dy": 40}}, "moves": [{"cue": 2, "delay": 0.8, "dur": 0.4, "to": {"opacity": 0.4}}]},
+        {"id": "draft_t", "kind": "text", "text": "AIが下書き", "x": 740, "y": 740, "anchor": "mm", "size": 48, "bg": "card", "enter": {"cue": 1, "delay": 1.3, "from": {"opacity": 0, "dy": 40}}, "moves": [{"cue": 2, "delay": 0.8, "dur": 0.4, "to": {"opacity": 0.4}}]},
+        {"id": "arrow2", "kind": "line", "points": [[740, 820], [740, 960], [470, 960]], "color": "sub", "width": 8, "arrow": true, "enter": {"cue": 2, "dur": 0.6, "ease": "inout"}},
+        {"id": "check", "kind": "rect", "x": 90, "y": 880, "w": 360, "h": 160, "radius": 24, "fill": "card", "outline": "acc", "width": 6, "enter": {"cue": 2, "delay": 0.6, "dur": 0.5, "ease": "back", "from": {"opacity": 0, "scale": 0.6}}},
+        {"id": "check_t", "kind": "text", "text": "人が確かめる", "x": 270, "y": 960, "anchor": "mm", "size": 46, "bg": "card", "enter": {"cue": 2, "delay": 0.6, "dur": 0.5, "ease": "back", "from": {"opacity": 0, "scale": 0.6}}},
+        {"id": "badge", "kind": "circle", "cx": 500, "cy": 880, "r": 36, "fill": "acc", "enter": {"cue": 2, "delay": 1.2, "dur": 0.4, "ease": "back", "from": {"scale": 0.2}}},
+        {"id": "badge_t", "kind": "text", "text": "OK", "x": 500, "y": 880, "anchor": "mm", "size": 28, "color": "fg", "bg": "acc", "enter": {"cue": 2, "delay": 1.4, "dur": 0}}
+      ]
+    },
+    {
+      "type": "canvas",
+      "credit": "出典：見本のための架空の数値",
+      "lines": [
+        {
+          "text": "数字とリングも、一緒に動かせるのだ。",
+          "speak": "数字とリングも、一緒に動かせるのだ。"
+        },
+        {
+          "text": "割合は、リングと数字が同時に増えるのだ。",
+          "speak": "割合は、リングと数字が同時に増えるのだ。"
+        },
+        {
+          "text": "大きい数は、3桁ごとにコンマを入れられるのだ。",
+          "speak": "大きい数は、3桁ごとにコンマを入れられるのだ。"
+        },
+        {
+          "text": "最後は、リングを右に寄せて消すのだ。",
+          "speak": "最後は、リングを右に寄せて消すのだ。"
+        }
+      ],
+      "elements": [
+        {"id": "label", "kind": "text", "text": "見本の割合", "x": 540, "y": 300, "anchor": "mt", "size": 56, "color": "sub", "enter": {"cue": 0, "from": {"opacity": 0, "dy": -40}}},
+        {"id": "gauge", "kind": "ring", "cx": 540, "cy": 700, "r": 250, "width": 44, "value": 0.664, "color": "acc", "track": "gray", "enter": {"cue": 1, "dur": 1.2, "ease": "inout", "from": {"opacity": 0, "scale": 0.8}}, "moves": [{"cue": 2, "dur": 0.6, "ease": "inout", "to": {"dy": -120, "scale": 0.7}}, {"cue": 3, "dur": 0.6, "ease": "inout", "to": {"dx": 200}}], "exit": {"cue": 3, "delay": 0.8, "dur": 0.4, "ease": "in", "to": {"opacity": 0}}},
+        {"id": "rate", "kind": "text", "count": {"from": 0, "to": 66.4, "decimals": 1, "suffix": "%"}, "x": 540, "y": 700, "anchor": "mm", "size": 100, "color": "acc", "enter": {"cue": 1, "dur": 1.2, "ease": "inout", "from": {"opacity": 0, "scale": 0.8}}, "moves": [{"cue": 2, "dur": 0.6, "ease": "inout", "to": {"dy": -120, "scale": 0.7}}, {"cue": 3, "dur": 0.6, "ease": "inout", "to": {"dx": 200}}], "exit": {"cue": 3, "delay": 0.8, "dur": 0.4, "ease": "in", "to": {"opacity": 0}}},
+        {"id": "total", "kind": "text", "count": {"to": 1234567, "comma": true, "prefix": "約", "suffix": "円"}, "x": 540, "y": 960, "anchor": "mm", "size": 80, "color": "warn", "enter": {"cue": 2, "delay": 0.4, "dur": 1.0, "ease": "linear", "from": {"opacity": 0}}},
+        {"id": "total_note", "kind": "text", "text": "数字は見本です。\n実際の調査の値ではありません", "x": 540, "y": 1060, "anchor": "mt", "size": 30, "color": "sub", "bold": false, "maxw": 600, "enter": {"cue": 2, "delay": 1.0}}
+      ]
+    },
+    {
+      "type": "canvas",
+      "num": "02",
+      "title": "見本：棒グラフを自作",
+      "credit": "出典：見本のための架空の数値",
+      "lines": [
+        {
+          "text": "棒グラフも、部品を並べて作れるのだ。",
+          "speak": "棒グラフも、部品を並べて作れるのだ。"
+        },
+        {
+          "text": "横に伸びる棒と、",
+          "speak": "横に伸びる棒と、"
+        },
+        {
+          "text": "縦に伸びる棒の、両方が使えるのだ。",
+          "speak": "縦に伸びる棒の、両方が使えるのだ。"
+        },
+        {
+          "text": "最後は全部消えて、まとめが出るのだ。",
+          "speak": "最後は全部消えて、まとめが出るのだ。"
+        }
+      ],
+      "elements": [
+        {"id": "lab_a", "kind": "text", "text": "A", "x": 80, "y": 460, "anchor": "lm", "size": 44, "enter": {"cue": 1, "delay": 0.0, "from": {"opacity": 0}}, "exit": {"cue": 3, "dur": 0.4, "ease": "in", "to": {"opacity": 0, "dy": 40}}},
+        {"id": "bar_a", "kind": "rect", "x": 150, "y": 430, "w": 600, "h": 60, "fill": "acc", "alpha": 1, "grow": "x", "enter": {"cue": 1, "delay": 0.0, "dur": 1.0}, "exit": {"cue": 3, "dur": 0.4, "ease": "in", "to": {"opacity": 0, "dy": 40}}},
+        {"id": "val_a", "kind": "text", "count": {"to": 80, "suffix": "%"}, "x": 930, "y": 460, "anchor": "rm", "size": 40, "enter": {"cue": 1, "delay": 0.0, "dur": 1.0}, "exit": {"cue": 3, "dur": 0.4, "ease": "in", "to": {"opacity": 0, "dy": 40}}},
+        {"id": "lab_b", "kind": "text", "text": "B", "x": 80, "y": 570, "anchor": "lm", "size": 44, "enter": {"cue": 1, "delay": 0.3, "from": {"opacity": 0}}, "exit": {"cue": 3, "dur": 0.4, "ease": "in", "to": {"opacity": 0, "dy": 40}}},
+        {"id": "bar_b", "kind": "rect", "x": 150, "y": 540, "w": 375, "h": 60, "fill": "blue", "alpha": 0.6, "grow": "x", "enter": {"cue": 1, "delay": 0.3, "dur": 1.0}, "exit": {"cue": 3, "dur": 0.4, "ease": "in", "to": {"opacity": 0, "dy": 40}}},
+        {"id": "val_b", "kind": "text", "count": {"to": 50, "suffix": "%"}, "x": 930, "y": 570, "anchor": "rm", "size": 40, "enter": {"cue": 1, "delay": 0.3, "dur": 1.0}, "exit": {"cue": 3, "dur": 0.4, "ease": "in", "to": {"opacity": 0, "dy": 40}}},
+        {"id": "base", "kind": "line", "points": [[150, 1130], [930, 1130]], "color": "sub", "width": 4, "enter": {"cue": 2, "dur": 0.4, "ease": "linear"}, "exit": {"cue": 3, "dur": 0.4, "ease": "in", "to": {"opacity": 0, "dy": 40}}},
+        {"id": "col_c", "kind": "rect", "x": 210, "y": 928, "w": 160, "h": 200, "radius": 8, "fill": "warn", "grow": "y", "enter": {"cue": 2, "delay": 0.3, "dur": 0.8, "ease": "out"}, "exit": {"cue": 3, "dur": 0.4, "ease": "in", "to": {"opacity": 0, "dy": 40}}},
+        {"id": "col_c_t", "kind": "text", "text": "C", "x": 290, "y": 1145, "anchor": "mt", "size": 32, "color": "sub", "enter": {"cue": 2, "delay": 0.3, "from": {"opacity": 0}}, "exit": {"cue": 3, "dur": 0.4, "ease": "in", "to": {"opacity": 0, "dy": 40}}},
+        {"id": "col_d", "kind": "rect", "x": 460, "y": 798, "w": 160, "h": 330, "radius": 8, "fill": "acc", "grow": "y", "enter": {"cue": 2, "delay": 0.5, "dur": 0.8, "ease": "back"}, "exit": {"cue": 3, "dur": 0.4, "ease": "in", "to": {"opacity": 0, "dy": 40}}},
+        {"id": "col_d_t", "kind": "text", "text": "D", "x": 540, "y": 1145, "anchor": "mt", "size": 32, "color": "sub", "enter": {"cue": 2, "delay": 0.5, "from": {"opacity": 0}}, "exit": {"cue": 3, "dur": 0.4, "ease": "in", "to": {"opacity": 0, "dy": 40}}},
+        {"id": "col_e", "kind": "rect", "x": 710, "y": 868, "w": 160, "h": 260, "radius": 8, "fill": "gray", "grow": "y", "enter": {"cue": 2, "delay": 0.7, "dur": 0.8, "ease": "out"}, "exit": {"cue": 3, "dur": 0.4, "ease": "in", "to": {"opacity": 0, "dy": 40}}, "outline": "fg", "width": 3},
+        {"id": "col_e_t", "kind": "text", "text": "E", "x": 790, "y": 1145, "anchor": "mt", "size": 32, "color": "sub", "enter": {"cue": 2, "delay": 0.7, "from": {"opacity": 0}}, "exit": {"cue": 3, "dur": 0.4, "ease": "in", "to": {"opacity": 0, "dy": 40}}},
+        {"id": "summary", "kind": "text", "text": "部品を並べて\n図もグラフも作れる", "x": 540, "y": 760, "anchor": "mm", "size": 72, "color": "acc", "enter": {"cue": 3, "delay": 0.5, "dur": 0.6, "ease": "back", "from": {"opacity": 0, "scale": 0.5}}},
+        {"id": "summary_r", "kind": "text", "text": "canvas 型", "x": 940, "y": 400, "anchor": "rt", "size": 40, "color": "sub", "enter": {"cue": 3, "delay": 0.8, "from": {"opacity": 0, "dx": 80}}}
+      ]
+    }
+  ]
+}

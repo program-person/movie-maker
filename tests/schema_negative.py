@@ -9,6 +9,8 @@ from schema import Script  # noqa: E402
 
 base = json.loads((ROOT / "samples/opus55_full.json").read_text(encoding="utf-8"))
 Script.model_validate(base)
+cbase = json.loads((ROOT / "samples/canvas_demo.json").read_text(encoding="utf-8"))
+Script.model_validate(cbase)
 S = lambda d, i: d["scenes"][i]      # 0 hook, 1 tier, 2 bars, 3 price, 4 cards, 5-7 list, 8 end
 
 CASES = [
@@ -43,13 +45,40 @@ CASES = [
     ("空白だけのクレジット", lambda d: d["meta"].update(credit=" ")),
 ]
 
+# canvas（DESIGN.md 5章）。canvas_demo.json を壊す
+E = lambda d, i, k: d["scenes"][i]["elements"][k]   # 0 流れ図（1 ask, 2 ask_t, 4 draft）、1 リング（1 gauge, 2 rate）
+CANVAS = [
+    ("同じ cue の中で動きが重なる", lambda d: E(d, 1, 1)["exit"].update(delay=0.5)),
+    ("動きの cue が前の動きより小さい", lambda d: E(d, 0, 4)["moves"][0].update(cue=0)),
+    ("text と count の両方", lambda d: E(d, 1, 2).update(text="66.4%")),
+    ("text も count もない", lambda d: E(d, 0, 2).pop("text")),
+    ("ring の width > r", lambda d: E(d, 1, 1).update(width=300)),
+    ("部品の id が重複", lambda d: E(d, 0, 2).update(id="ask")),
+    ("id の形式違い", lambda d: E(d, 0, 1).update(id="Ask-1")),
+    ("rect に fill も outline もない", lambda d: [E(d, 0, 1).pop(k) for k in ("fill", "outline")]),
+    ("未知の kind", lambda d: E(d, 0, 9).update(kind="triangle")),
+    ("座標が画面の外", lambda d: E(d, 0, 1).update(x=1200)),
+    ("count の値が NaN", lambda d: E(d, 1, 2)["count"].update(to=float("nan"))),
+    ("count の prefix が空文字", lambda d: E(d, 1, 2)["count"].update(prefix="")),
+    ("色コードの直接指定", lambda d: E(d, 0, 1).update(fill="#ff0000")),
+    ("enter の cue が範囲外", lambda d: E(d, 0, 6)["enter"].update(cue=3)),
+    ("moves が4つ", lambda d: E(d, 1, 1)["moves"].extend([{"cue": 3, "delay": 2, "to": {"dx": 0}}] * 2)),
+    ("moves の to が空", lambda d: E(d, 0, 4)["moves"][0].update(to={})),
+    ("scale が下限 0.2 未満", lambda d: E(d, 0, 7)["enter"]["from"].update(scale=0.1)),
+    ("line の点が1つ", lambda d: E(d, 0, 3).update(points=[[450, 530]])),
+    ("num だけで title がない", lambda d: d["scenes"][0].pop("title")),
+    ("部品が41個", lambda d: d["scenes"][1]["elements"].extend(
+        [{**E(d, 1, 0), "id": f"x{k}"} for k in range(36)])),
+]
+
 ng = 0
-for name, mutate in CASES:
-    d = copy.deepcopy(base); mutate(d)
+for name, mutate, b in [(n, m, base) for n, m in CASES] + [(f"canvas：{n}", m, cbase) for n, m in CANVAS]:
+    d = copy.deepcopy(b); mutate(d)
     try:
         Script.model_validate(d); print(f"[NG] {name}: 通ってしまった"); ng += 1
     except ValidationError as e:
         err = e.errors()[0]
         print(f"[OK] {name}: {'.'.join(map(str, err['loc']))} → {err['msg']}")
-print(f"{len(CASES) - ng}/{len(CASES)} 件を弾いた")
+total = len(CASES) + len(CANVAS)
+print(f"{total - ng}/{total} 件を弾いた")
 sys.exit(1 if ng else 0)

@@ -41,6 +41,22 @@ class Recorder:
     def rounded_rectangle(self, box, **kw):
         self.items.append(("rect", tuple(box), None))
 
+    # canvas の図形（記録するだけ。判定はステップ3。DESIGN.md 5.6）
+    def ellipse(self, box, **kw):
+        self.items.append(("ellipse", tuple(box), None))      # 円：外接矩形（中心と半径はここから分かる）
+
+    def arc(self, box, start, end, **kw):
+        self.items.append(("arc", tuple(box), None))          # ring：外側の円の外接矩形
+
+    def line(self, xy, width=0, **kw):
+        # 線の太さの半分だけ広げた範囲（矢じりは polygon で別に記録される）
+        xs, ys, r = [p[0] for p in xy], [p[1] for p in xy], width / 2
+        self.items.append(("line", (min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r), None))
+
+    def polygon(self, xy, **kw):
+        xs, ys = [p[0] for p in xy], [p[1] for p in xy]
+        self.items.append(("polygon", (min(xs), min(ys), max(xs), max(ys)), None))
+
 
 def _overlap(a, b):
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
