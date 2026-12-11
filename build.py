@@ -11,7 +11,7 @@
 
 作業ファイルは build/<台本名>/ に置く。
 """
-import json, subprocess, sys, wave
+import json, math, subprocess, sys, wave
 from pathlib import Path
 
 import numpy as np
@@ -106,12 +106,13 @@ def sheet_frames(sc, sc_t):
     """sheet に並べるコマの番号（DESIGN.md 5.7）。各セリフの開始 + 1.0 秒、canvas なら落ち着いた時刻、
     シーンの最後（長さ − 0.3 秒）。0〜最後に収めてコマ単位に丸め、重なりは1つにし、12を超えたら間引く"""
     last = sc_t["len"] - SHEET_TAIL
-    ts = [c + SHEET_AFTER_CUE for c in sc_t["cues"]] + [last]
+    hi = int(round(last * FPS))              # 最後のコマ。終わりのフェード（長さ − 0.25 秒）より前
+    frames = {int(round(t * FPS)) for t in [c + SHEET_AFTER_CUE for c in sc_t["cues"]]} | {hi}
     if sc.type == "canvas":
         import lint
-        ts += lint.settle_times(sc, sc_t["cues"])
-    hi = int(round(last * FPS))
-    idx = sorted({min(max(int(round(t * FPS)), 0), hi) for t in ts})
+        # 落ち着いた時刻は切り上げて、動きが終わった最初のコマを選ぶ（切り下げると dur 0 の部品がまだ出ていない）
+        frames |= {math.ceil(t * FPS - schema.MOVE_EPS) for t in lint.settle_times(sc, sc_t["cues"])}
+    idx = sorted({min(max(i, 0), hi) for i in frames})
     if len(idx) > SHEET_MAX:                 # 最初と最後を残して等間隔に選ぶ
         n = len(idx) - 1
         idx = [idx[round(k * n / (SHEET_MAX - 1))] for k in range(SHEET_MAX)]
@@ -286,6 +287,8 @@ if __name__ == "__main__":
         job.frame(s, tl[s], float(rest[1])).save(rest[2])
     elif cmd == "sheet":
         args = [a for a in rest if a != "--draft"]
+        if len(args) != 2:                   # 打ち間違い・余分・不足は使い方を出して止める
+            sys.exit(__doc__)
         cmd_sheet(job, int(args[0]), args[1], "--draft" in rest)
     else:
         sys.exit(__doc__)
