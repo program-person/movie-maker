@@ -8,14 +8,21 @@
 
 描画関数は変えず、描画の受け口（ImageDraw）を「描いた位置を記録してから本物に渡す」記録係に差し替えて、
 全要素が出そろった状態の位置を調べる。
+
+canvas 型（DESIGN.md 5.6）は部品が動いたり消えたりするので、各部品の enter と moves が終わった時刻
+（落ち着いた時刻）ごとに、その時刻に落ち着いて見えている部品を調べる。
+- check / voice のとき：セリフを仮に1つ3秒とした時刻で調べる。部品1つで決まる判定（はみ出し・字幕枠）は
+  エラー、2つの部品の関係で決まる判定（文字の重なり・枠またぎ）と cue をまたぐ動きの順番は警告
+- scene / all の描画の前（recheck）：合成済みの実際の長さで、すべてをエラーとして調べ直す
 """
 import re
 import sys
 
 from PIL import Image, ImageDraw
 
+import canvas
 import schema
-from draw import W, H, BG, X0, X1, NO_HEAD, subtitle
+from draw import W, H, BG, X0, X1, NO_HEAD, subtitle, header, credit
 from scenes import RENDERERS
 
 SAFE_X = (X0 - 10, X1 + 10)       # 字幕枠と同じ幅。右側は縦型SNSのボタン列を避ける
@@ -25,37 +32,43 @@ VOICE_CREDIT = "音声：VOICEVOX:ずんだもん"
 
 
 class Recorder:
-    """ImageDraw の代わりに渡す記録係。描いたものの外接矩形を items に残す"""
+    """ImageDraw の代わりに渡す記録係。描いたものの外接矩形を items に残す
+    items の1つ = (種類, (x0, y0, x1, y1), 文字列 or None, 円なら (cx, cy, r) それ以外は None)"""
 
     def __init__(self):
         self.real = ImageDraw.Draw(Image.new("RGB", (W, H), BG))
-        self.items = []           # (種類, (x0, y0, x1, y1), 文字列 or None)
+        self.items = []
 
     def text(self, xy, text, font=None, anchor=None, **kw):
         box = self.real.textbbox(xy, text, font=font, anchor=anchor)
-        self.items.append(("text", box, text))
+        self.items.append(("text", box, text, None))
 
     def rectangle(self, box, **kw):
-        self.items.append(("rect", tuple(box), None))
+        self.items.append(("rect", tuple(box), None, None))
 
     def rounded_rectangle(self, box, **kw):
-        self.items.append(("rect", tuple(box), None))
+        self.items.append(("rect", tuple(box), None, None))
 
-    # canvas の図形（記録するだけ。判定はステップ3。DESIGN.md 5.6）
+    # canvas の図形（DESIGN.md 5.6）
+    @staticmethod
+    def _circle(box):
+        x0, y0, x1, y1 = box
+        return ((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2)
+
     def ellipse(self, box, **kw):
-        self.items.append(("ellipse", tuple(box), None))      # 円：外接矩形（中心と半径はここから分かる）
+        self.items.append(("ellipse", tuple(box), None, self._circle(box)))     # 円：中心と半径も残す
 
     def arc(self, box, start, end, **kw):
-        self.items.append(("arc", tuple(box), None))          # ring：外側の円の外接矩形
+        self.items.append(("arc", tuple(box), None, self._circle(box)))         # ring：外側の円
 
     def line(self, xy, width=0, **kw):
         # 線の太さの半分だけ広げた範囲（矢じりは polygon で別に記録される）
         xs, ys, r = [p[0] for p in xy], [p[1] for p in xy], width / 2
-        self.items.append(("line", (min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r), None))
+        self.items.append(("line", (min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r), None, None))
 
     def polygon(self, xy, **kw):
         xs, ys = [p[0] for p in xy], [p[1] for p in xy]
-        self.items.append(("polygon", (min(xs), min(ys), max(xs), max(ys)), None))
+        self.items.append(("polygon", (min(xs), min(ys), max(xs), max(ys)), None, None))
 
 
 def _overlap(a, b):
@@ -85,17 +98,10 @@ def lint_scene(script, s):
     credit_texts = {cr, VOICE_CREDIT}
     body = [it for it in rec.items if it[2] not in credit_texts]
 
-    # 字幕：1行ずつ表示させて枠と文字を記録
-    subs = []
-    for i in range(len(sc.lines)):
-        r = Recorder()
-        c = [10.0 * k for k in range(len(sc.lines))]
-        subtitle(r, c[i], c, [1.0] * len(sc.lines), sc.lines, 0.0)
-        subs.append(r.items)
-    sub_top = min(it[1][1] for items in subs for it in items if it[0] == "rect")
+    subs, sub_top = _subtitles(sc)
 
     # 1) 安全範囲
-    for kind, (x0, y0, x1, y1), txt in rec.items + [it for items in subs for it in items]:
+    for kind, (x0, y0, x1, y1), txt, _ in rec.items + [it for items in subs for it in items]:
         what = f"「{_short(txt)}」" if txt else "枠"
         if x0 < SAFE_X[0] or x1 > SAFE_X[1]:
             errors.append(f"{tag}: {what} が横にはみ出し（x {x0:.0f}〜{x1:.0f}、許容 {SAFE_X[0]}〜{SAFE_X[1]}）")
@@ -103,7 +109,7 @@ def lint_scene(script, s):
             errors.append(f"{tag}: {what} が縦にはみ出し（y {y0:.0f}〜{y1:.0f}、許容 {SAFE_Y[0]}〜{SAFE_Y[1]}）")
 
     # 2) 本文と字幕枠（一番背の高い字幕の上端より下に本文が来たら重なり）
-    for kind, box, txt in body:
+    for kind, box, txt, _ in body:
         if box[3] > sub_top:
             what = f"「{_short(txt)}」" if txt else "枠"
             errors.append(f"{tag}: {what} が字幕枠と重なる（下端 y {box[3]:.0f}、字幕枠の上端 {sub_top:.0f}）")
@@ -117,30 +123,221 @@ def lint_scene(script, s):
 
     # 4) 文字が枠の境界をまたぐ（枠と重ならない、または枠の内側に収まる、のどちらかなら正常）
     rects = [it[1] for it in body if it[0] == "rect"]
-    for kind, box, txt in texts:
+    for kind, box, txt, _ in texts:
         for rb in rects:
             if _overlap(box, rb) and not _inside(box, rb):
                 errors.append(f"{tag}: 「{_short(txt)}」が枠からはみ出す（文字 y {box[1]:.0f}〜{box[3]:.0f}／"
                               f"x {box[0]:.0f}〜{box[2]:.0f}、枠 y {rb[1]:.0f}〜{rb[3]:.0f}／x {rb[0]:.0f}〜{rb[2]:.0f}）")
 
     # 5) 行頭禁則（描かれた各行の先頭。本文と字幕の両方）
-    for kind, box, txt in body + [it for items in subs for it in items]:
+    for kind, box, txt, _ in body + [it for items in subs for it in items]:
         if txt and txt[0] in NO_HEAD:
             warns.append(f"{tag}: 行頭に「{txt[0]}」がある行「{_short(txt)}」")
 
-    # 6) speak の英字（VOICEVOX はアルファベットを1文字ずつ読んだり崩れたりする）
-    for i, ln in enumerate(sc.lines):
-        words = [w for w in re.findall(r"[A-Za-z]+", ln.speak) if w not in SPEAK_OK]
-        if words:
-            warns.append(f"{tag}: lines[{i}].speak に英字 {words}（カタカナにするか、読みを kana.txt で確認）")
-
+    # 6) speak の英字
+    warns += _speak_warns(sc, tag)
     return errors, warns
 
 
+def _subtitles(sc):
+    """字幕を1行ずつ表示させて枠と文字を記録する。(行ごとの記録, 一番背の高い字幕枠の上端)"""
+    subs = []
+    for i in range(len(sc.lines)):
+        r = Recorder()
+        c = [10.0 * k for k in range(len(sc.lines))]
+        subtitle(r, c[i], c, [1.0] * len(sc.lines), sc.lines, 0.0)
+        subs.append(r.items)
+    sub_top = min(it[1][1] for items in subs for it in items if it[0] == "rect")
+    return subs, sub_top
+
+
+def _speak_warns(sc, tag):
+    """speak の英字（VOICEVOX はアルファベットを1文字ずつ読んだり崩れたりする）"""
+    out = []
+    for i, ln in enumerate(sc.lines):
+        words = [w for w in re.findall(r"[A-Za-z]+", ln.speak) if w not in SPEAK_OK]
+        if words:
+            out.append(f"{tag}: lines[{i}].speak に英字 {words}（カタカナにするか、読みを kana.txt で確認）")
+    return out
+
+
+def _range_errors(what, box, where):
+    """安全範囲からのはみ出し（横・縦）。(キーの末尾, 文) の列"""
+    x0, y0, x1, y1 = box
+    out = []
+    if x0 < SAFE_X[0] or x1 > SAFE_X[1]:
+        out.append(("x", f"{what} が横にはみ出し（x {x0:.0f}〜{x1:.0f}、許容 {SAFE_X[0]}〜{SAFE_X[1]}）{where}"))
+    if y0 < SAFE_Y[0] or y1 > SAFE_Y[1]:
+        out.append(("y", f"{what} が縦にはみ出し（y {y0:.0f}〜{y1:.0f}、許容 {SAFE_Y[0]}〜{SAFE_Y[1]}）{where}"))
+    return out
+
+
+# ---------- canvas（DESIGN.md 5.6） ----------
+SHAPE_NAME = {"rect": "四角", "ellipse": "円", "line": "線", "polygon": "矢じり", "arc": "リング"}
+
+
+def _begin(m, cues):
+    return cues[m.cue] + m.delay
+
+
+def _end(m, cues):
+    return cues[m.cue] + m.delay + m.dur
+
+
+def settle_times(sc, cues):
+    """落ち着いた時刻：各部品の enter と各 moves が終わった瞬間（小さい順、同じ時刻は1つ）"""
+    ts = {_end(m, cues) for el in sc.elements for m in [el.enter, *el.moves]}
+    return sorted(ts)
+
+
+def _settled(el, t, cues):
+    """時刻 t に el が落ち着いて見えているか：enter が終わっていて、moves の途中でも、消え始めたあとでもない。
+    開始・終わりちょうどは動きの外とみなす（5.3 の境界の決まりと同じ）"""
+    eps = schema.MOVE_EPS
+    if t < _end(el.enter, cues) - eps:
+        return False
+    if any(_begin(m, cues) + eps < t < _end(m, cues) - eps for m in el.moves):
+        return False
+    if el.exit is not None and t > _begin(el.exit, cues) + eps:
+        return False
+    return True
+
+
+def _circle_overlap(box, c):
+    """文字の矩形と円（中心と半径）が重なるか"""
+    cx, cy, r = c
+    nx, ny = min(max(cx, box[0]), box[2]), min(max(cy, box[1]), box[3])   # 矩形の中で中心に一番近い点
+    return (nx - cx) ** 2 + (ny - cy) ** 2 < r * r
+
+
+def _circle_inside(box, c):
+    """文字の矩形が円の内側に収まるか（4つの角がすべて円の中）"""
+    cx, cy, r = c
+    return all((x - cx) ** 2 + (y - cy) ** 2 <= r * r for x in (box[0], box[2]) for y in (box[1], box[3]))
+
+
+def lint_canvas(script, s, cues, final):
+    """canvas のシーン s を、cue の時刻 cues で調べて (errors, warnings) を返す。
+    final=False は声を作る前（仮の長さ）：2つの部品の関係と cue をまたぐ順番は警告にとどめる。
+    final=True は描画の前（実際の長さ）：すべてエラー"""
+    sc = script.scenes[s]
+    cr = sc.credit or script.meta.credit
+    tag = f"scene {s}(canvas)"
+    pair = {}                 # 2つの部品の関係・順番：キー → 文（同じものは最初の時刻だけ）
+    single = {}               # 部品1つで決まるもの
+    warns = {}
+
+    # 見出しとクレジットは動かないので、十分あとの時刻で1回だけ記録する
+    fixed = Recorder()
+    if sc.num is not None:
+        header(fixed, 1e4, sc.num, sc.title)
+    credit_rec = Recorder()
+    credit(credit_rec, cr)
+    head = [("見出し", it) for it in fixed.items]
+    subs, sub_top = _subtitles(sc)
+
+    for kind, box, txt, _ in fixed.items + credit_rec.items + [it for items in subs for it in items]:
+        what = f"「{_short(txt)}」" if txt else "枠"
+        for k, m in _range_errors(what, box, ""):
+            single[("fixed", what, k)] = f"{tag}: {m}"
+    for kind, box, txt, _ in fixed.items:
+        if box[3] > sub_top:
+            what = f"「{_short(txt)}」" if txt else "見出しの線"
+            single[("fixed-sub", what)] = f"{tag}: {what} が字幕枠と重なる（下端 y {box[3]:.0f}、字幕枠の上端 {sub_top:.0f}）"
+
+    # 1) 動きの順番：前の動きが終わってから次が始まる（cue が違う場合はここで初めて分かる）
+    for el in sc.elements:
+        ms = el.motions()
+        for (pn, p), (nn, n) in zip(ms, ms[1:]):
+            if _begin(n, cues) + schema.MOVE_EPS < _end(p, cues):
+                pair[("order", el.id, nn)] = (f"{tag} の部品 {el.id}: {nn} が前の {pn} の終わる前に始まる"
+                                               f"（{pn} の終わり {_end(p, cues):.2f}秒、{nn} の開始 {_begin(n, cues):.2f}秒）")
+
+    # 2) 落ち着いた時刻ごとに、落ち着いて見えている部品を記録して調べる
+    for t in settle_times(sc, cues):
+        when = f"（{t:.2f}秒の時点）"
+        shown = []                                  # (部品 id, item)
+        for el in sc.elements:
+            if not _settled(el, t, cues):
+                continue
+            st = canvas.state(el, t, cues)
+            if st is None or st.opacity <= 0:       # 描かれない（render と同じ）
+                continue
+            rec = Recorder()
+            canvas.DRAW[el.kind](rec, el, st)
+            shown += [(el.id, it) for it in rec.items]
+
+        for eid, (kind, box, txt, circ) in shown:
+            what = f"「{_short(txt)}」" if txt else SHAPE_NAME[kind]
+            for k, m in _range_errors(what, box, when):
+                single.setdefault(("range", eid, k), f"{tag} の部品 {eid}: {m}")
+            # 字幕枠：文字・四角・円（線とリングは安全範囲だけを調べる）
+            if kind in ("text", "rect", "ellipse") and box[3] > sub_top:
+                single.setdefault(("sub", eid), f"{tag} の部品 {eid}: {what} が字幕枠と重なる"
+                                                f"（下端 y {box[3]:.0f}、字幕枠の上端 {sub_top:.0f}）{when}")
+            # 行頭禁則（描かれた各行の先頭）
+            if txt and txt[0] in NO_HEAD:
+                warns.setdefault(("head", eid, txt), f"{tag} の部品 {eid}: 行頭に「{txt[0]}」がある行「{_short(txt)}」")
+
+        texts = [(eid, it) for eid, it in head + shown if it[0] == "text"]
+        for i in range(len(texts)):
+            for j in range(i + 1, len(texts)):
+                (ea, a), (eb, b) = texts[i], texts[j]
+                if ea != eb and _overlap(a[1], b[1]):
+                    key = ("text", *sorted([ea, eb]))
+                    pair.setdefault(key, f"{tag} の部品 {ea} と {eb}: 「{_short(a[2])}」と「{_short(b[2])}」が重なる{when}")
+        rects = [(eid, it) for eid, it in head + shown if it[0] == "rect"]
+        circles = [(eid, it) for eid, it in shown if it[0] == "ellipse"]
+        for eid, (_, box, txt, _) in texts:
+            for rid, (_, rb, _, _) in rects:
+                if _overlap(box, rb) and not _inside(box, rb):
+                    pair.setdefault(("rect", eid, rid),
+                                    f"{tag} の部品 {eid}: 「{_short(txt)}」が {rid} の枠からはみ出す（文字 y {box[1]:.0f}〜{box[3]:.0f}／"
+                                    f"x {box[0]:.0f}〜{box[2]:.0f}、枠 y {rb[1]:.0f}〜{rb[3]:.0f}／x {rb[0]:.0f}〜{rb[2]:.0f}）{when}")
+            for cid, (_, _, _, c) in circles:
+                if _circle_overlap(box, c) and not _circle_inside(box, c):
+                    pair.setdefault(("circle", eid, cid),
+                                    f"{tag} の部品 {eid}: 「{_short(txt)}」が {cid} の円周をまたぐ（文字 y {box[1]:.0f}〜{box[3]:.0f}／"
+                                    f"x {box[0]:.0f}〜{box[2]:.0f}、円 中心 ({c[0]:.0f}, {c[1]:.0f}) 半径 {c[2]:.0f}）{when}")
+
+    errors = list(single.values())
+    w = list(warns.values())
+    if final:
+        errors += list(pair.values())
+    else:
+        w += [f"{m}（仮の長さでの判定。実際の声の長さで描画の前に調べ直す）" for m in pair.values()]
+    return errors, w + _speak_warns(sc, tag)
+
+
+def recheck(script, tl):
+    """描画の前の再チェック（DESIGN.md 5.6）：合成済みの実際の長さ（tl は build.make_timeline の結果）で
+    canvas のシーンをすべてエラーとして調べ直す。既存の7型は時刻で結果が変わらないので調べない"""
+    errors = []
+    for s, sc in enumerate(script.scenes):
+        if sc.type == "canvas":
+            errors += lint_canvas(script, s, tl[s]["cues"], final=True)[0]
+    return errors
+
+
+def recheck_report(script, tl):
+    errors = recheck(script, tl)
+    for e in errors: print(f"[エラー] {e}")
+    n = sum(sc.type == "canvas" for sc in script.scenes)
+    if n:
+        print(f"描画前の再チェック（実際の声の長さ・canvas {n} シーン）: エラー {len(errors)} 件")
+    return not errors
+
+
 def lint(script):
+    """声を作る前のチェック。canvas はセリフを仮に1つ3秒とした時刻で調べる"""
+    from build import draft_timeline          # build は lint を使うので、ここで読み込む
+    tl, _ = draft_timeline(script)
     errors, warns = [], []
-    for s in range(len(script.scenes)):
-        e, w = lint_scene(script, s)
+    for s, sc in enumerate(script.scenes):
+        if sc.type == "canvas":
+            e, w = lint_canvas(script, s, tl[s]["cues"], final=False)
+        else:
+            e, w = lint_scene(script, s)
         errors += e; warns += w
     return errors, warns
 
