@@ -29,6 +29,9 @@ Invoke-RestMethod http://127.0.0.1:50021/version
 
 - 置き場所：`scripts\<英数字の名前>.json`。中間ファイルは `build\<名前>\` にできる。
 - `.venv\Scripts\python.exe build.py check scripts\<名前>.json` が通るまで直す。
+- canvas のシーンがあれば、シーンごとにコマの一覧を作って Read で見る：
+  `.venv\Scripts\python.exe build.py sheet scripts\<名前>.json <シーン番号> build\sheet_<シーン番号>.png --draft`
+  見る点と直し方は SKILL.md の「canvas の構図を見て直す」。
 - 確認待ちで止まるときは、台本のパスを示し、事実の一覧を本文に書く。
 
 ## 4. 読み上げ
@@ -39,6 +42,7 @@ Invoke-RestMethod http://127.0.0.1:50021/version
 
 - 先頭の `# 音声エンジン：http（…）` で、HTTP 経由で合成したことがわかる。
 - 全セリフのカナが出る。見る点・直し方は chat.md の「3. 読み上げ」と同じ。
+- 声を作ったあとで canvas の重なりが気になったら、`--draft` を付けずに `sheet` を作ると、実際の声の長さで見られる。
 
 ## 5. 描画
 
@@ -53,6 +57,8 @@ Invoke-RestMethod http://127.0.0.1:50021/version
   （例：`foreach ($s in 0..2) { .venv\Scripts\python.exe build.py scene scripts\<名前>.json $s }`）。
   長くなりそうなら、PowerShell ツールの timeout を 600000（10分）にする。
 - 短い台本（合計 60 秒くらいまで）は `all` で一括でもよい（opus55_slice 32.8 秒で約1分）。
+- canvas のシーンでは、描く前に実際の声の長さでもう一度チェックが走る。
+  `描画前の再チェック` で止まったら、エラーの部品の `delay` や `cue` を直して、同じシーンの `scene` からやり直す。
 - 1コマだけ確かめたいとき：`.venv\Scripts\python.exe build.py preview scripts\<名前>.json <シーン番号> <秒> build\p.png` → Read で見る。
 
 ## 6. 仕上げと受け渡し

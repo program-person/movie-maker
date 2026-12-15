@@ -2,7 +2,7 @@
 
 台本 JSON から、ずんだもん音声（VOICEVOX）の縦型解説動画を生成する Python＋ffmpeg のパイプライン。
 
-最終更新：2026/9/30（JST）
+最終更新：2026/12/14（JST）
 
 ---
 
@@ -17,6 +17,7 @@
 | 5 | skill 化（SKILL.md に台本の書き方・セットアップ・分割描画の手順） | SKILL.md 作成・チャット環境で手順どおりに1本通して確認。ひが claude.ai の別チャットで skill を使い、台本で止まって確認を求める → 動画作成まで動いたことを確認（2026/9/30） |
 | 6 | Windows 対応（音声合成を CORE / VOICEVOX アプリの HTTP API で差し替え可能に） | 実装済み・Windows の Claude Code で実行確認（2026/9/30）、変更後の Linux でも claude.ai のチャットで確認（2026/10/1） |
 | 7 | （任意）立ち絵：口パク・まばたき・表情 | 未着手 |
+| canvas | 自由に描ける図解のシーン型 `canvas` と、コマを1枚に並べる `sheet` コマンド（設計は DESIGN.md） | ステップ1〜4 実装済み（2026/12/01〜12/12）、ステップ5（skill・文書）を更新（2026/12/14）。Windows で canvas を含む1本を作る確認は未実施 |
 
 範囲の方針：事実確認と投稿は人が行い、自動化しない。パイプラインの責任範囲は動画ファイルの生成まで。
 
@@ -28,19 +29,22 @@
 |---|---|
 | setup.sh | チャット環境（Linux）用。VOICEVOX 一式と Python 依存を揃える。再実行すると揃っている物は飛ばす（初回約12秒、2回目約3秒） |
 | setup.ps1 | Windows 用（BOM 付き UTF-8）。フォント・.venv・Python 依存を揃え、ffmpeg と VOICEVOX を確認（2回目約3秒） |
-| build.py | CLI 本体。タイムライン計算・フレーム描画・声トラック・最終合成 |
+| build.py | CLI 本体。タイムライン計算（実際の声の長さ・仮の長さ）・フレーム描画・声トラック・最終合成・コマの一覧（sheet） |
 | schema.py | 台本 JSON の Pydantic モデル。単体で `python3 schema.py 台本.json` で検証可 |
 | voice.py | 全セリフを合成。エンジンは実行環境で決まる（vv/ に CORE があれば core、なければ VOICEVOX の HTTP API）。durations.json と kana.txt（読み確認）を出力 |
 | draw.py | 描画の共通部品（色・フォント・イージング・折り返し・見出し・字幕・クレジット）。フォントは環境変数 → /usr/share/fonts → fonts/ の順に探す |
-| scenes.py | シーン型ごとの描画関数と `RENDERERS = {type: 関数}` の対応表 |
+| canvas.py | canvas 型の「時刻 t の部品の状態を計算する関数」と「状態から描く関数」。lint は状態の計算だけを使う |
+| scenes.py | シーン型ごとの描画関数と `RENDERERS = {type: 関数}` の対応表（canvas は canvas.py を呼ぶ） |
 | bgm.py | numpy で BGM を生成。`python3 bgm.py <秒数> <出力wav>` |
-| samples/ | 台本サンプル（opus55_slice.json：hook＋list、opus55_full.json：全7型・9シーン） |
+| samples/ | 台本サンプル（opus55_slice.json：hook＋list、opus55_full.json：全7型・9シーン、canvas_demo.json：canvas の部品と動きをすべて使う3シーン） |
 | tests/compare_legacy.py | legacy と新描画を同じ cue で全コマ画素比較（ステップ3の合格判定） |
-| lint.py | 描画前チェック（はみ出し・重なり・枠からのはみ出し・行頭禁則・speak の英字）。`check` / `voice` / `all` から自動で呼ばれる |
+| lint.py | 描画前チェック（はみ出し・重なり・枠からのはみ出し・行頭禁則・speak の英字）。`check` / `voice` / `all` から自動で呼ばれる。canvas は `scene` / `all` の描画前に実際の声の長さでもう一度調べる |
 | .claude/skills/movie-maker/ | skill 本体。SKILL.md（共通：流れ・台本の書き方）＋ references/chat.md（claude.ai）・claude-code.md（Windows）。Claude Code はこの場所から自動で読み込む。claude.ai にはこのフォルダを zip にしてアップロード |
-| tests/schema_negative.py | わざと壊した台本26件がスキーマで弾かれるか |
-| tests/lint_negative.py | わざと壊した台本12件を lint が見つけるか |
+| tests/schema_negative.py | わざと壊した台本46件（既存26・canvas 20）がスキーマで弾かれるか |
+| tests/lint_negative.py | わざと壊した台本12件を lint が見つけるか。canvas は29件（異常・正常・`scene` の前で止まるか）が期待どおりか |
+| tests/canvas_state.py | canvas の状態の計算（開始前・境界・途中・dur 0・moves・exit・`back`・`to` の引き継ぎ）29件 |
 | tests/verify_negative.py | 完成 mp4 をわざと壊した5件を verify が見つけるか |
+| DESIGN.md | canvas 型と sheet の設計（ひ合意 2026/12/01）と、実装ステップ・レビューの記録 |
 | legacy/ | 旧試作（手書きシーン版）。ステップ3の配置・数値の参照元。make_vertical.py は make_video.py を import する |
 
 生成物（git 管理外）：`vv/`（VOICEVOX 一式、約100MB）、`build/<台本名>/`（音声・シーン動画・中間ファイル）、`fonts/`（Windows 用 Noto Sans CJK、約40MB）、`.venv/`（Windows の Python 環境）。
@@ -58,9 +62,11 @@ python3 build.py finish  台本.json <出力.mp4>   # 結合＋声＋BGM＋音�
 python3 build.py verify  台本.json <出力.mp4>   # 描画後チェック（形式・コマ数・音声の長さ・音量）
 python3 build.py all     台本.json <出力.mp4>   # 短い台本なら一括
 python3 build.py preview 台本.json <番号> <秒> <出力.png>
+python3 build.py sheet   台本.json <番号> <出力.png> [--draft]   # シーンのコマを最大12枚、1/4の大きさで並べる
 
 python3 tests/schema_negative.py                                   # スキーマの異常系
-python3 tests/lint_negative.py                                     # 描画前チェックの異常系
+python3 tests/lint_negative.py                                     # 描画前チェックの異常系（canvas を含む）
+python3 tests/canvas_state.py                                      # canvas の状態の計算
 python3 tests/verify_negative.py 台本.json 完成.mp4                 # 描画後チェックの異常系（完成品が必要）
 python3 tests/compare_legacy.py samples/opus55_full.json <新> <旧>  # 仮の声（全セリフ3秒）で全コマ比較
 python3 tests/compare_legacy.py … --real --step 5                   # 合成済みの実際の長さで、5コマおき
@@ -68,7 +74,8 @@ python3 tests/compare_legacy.py … --real --step 5                   # 合成�
 
 チャット環境はセッションごとにリセットされるので、毎回 `setup.sh` から。
 Windows では `powershell -ExecutionPolicy Bypass -File .\setup.ps1` のあと、`python3` を `.venv\Scripts\python.exe` に読み替える（VOICEVOX を起動しておく。手順は skill の references/claude-code.md）。
-`voice` の後に台本の speak や voice 設定を変えると、`scene` / `finish` は止まる（manifest.json と照合）。
+`voice` の後に台本の speak や voice 設定を変えると、`scene` / `finish` は止まる（manifest.json と照合）。canvas の部品だけを変えたときは `voice` のやり直しはいらない。
+`sheet --draft` はセリフの長さを仮に1つ3秒として描くので、`voice` の前でも使える。`--draft` なしは合成済みの長さを使う。
 
 ---
 
@@ -96,7 +103,7 @@ Windows では `powershell -ExecutionPolicy Bypass -File .\setup.ps1` のあと�
 - 各シーンは `lines: [{"text": 字幕, "speak": 読み上げ}]` を1つ以上持つ。**speak は省略不可**（字幕と同じ文でも書く）。英語の固有名詞は speak 側をカタカナに。
 - `cue` は「lines の何番目のセリフの開始に合わせて表示するか」（0始まり）。範囲外はエラー。
 - `cue` を持つ要素はすべて任意の `delay`（秒、0〜5、既定0）を持てる。表示時刻 = cue のセリフ開始 + delay。
-- 色は名前で指定：`fg`（白）/ `sub`（薄い灰）/ `acc`（オレンジ）/ `warn`（黄）/ `gray`（濃い灰）/ `blue`。実際の色は draw.py の `PALETTE`。
+- 色は名前で指定：`fg`（白）/ `sub`（薄い灰）/ `acc`（オレンジ）/ `warn`（黄）/ `gray`（濃い灰）/ `blue` / `card`（カードの地の色。背景に近い暗い色）。実際の色は draw.py の `PALETTE`。
 - シーンの `credit` を書くと、そのシーンだけ meta.credit を上書き。
 
 hook（つかみ）
@@ -156,6 +163,45 @@ end（締め。見出しなし）
 |---|---|---|
 | items | 1〜5個 {text, size, color?, y, cue, delay?} | 中央揃えで y（文字の上端、200〜1250）に置く。size は30〜130 |
 
+canvas（図解。部品を座標と動きつきで自由に置く。設計の詳細は DESIGN.md の5章）
+
+| キー | 型 | 説明 |
+|---|---|---|
+| num, title | 任意 | 書くなら両方。既存と同じ見出しが出る（下線は y 340〜346） |
+| elements | 1〜40個 | 部品。配列の順に描く（後ろほど手前） |
+
+部品の共通キー：`id`（英小文字・数字・`_`、先頭は英字、シーン内で重複不可）、`kind`（text / rect / circle / line / ring）、
+`enter`（必須、出る動き）、`moves`（0〜3個、途中の動き）、`exit`（任意、消える動き。なければ最後まで出たまま）。
+座標は画面のピクセル（横 1080 × 縦 1920）で整数。置いてよい範囲は横 70〜940、縦 150〜字幕枠の上端（目安 1300）。
+
+| kind | 必須 | 任意（既定） |
+|---|---|---|
+| text | x, y, size(20〜160), `text` か `count` のどちらか1つ | color(fg), bold(true), anchor(lt / mt / rt / lm / mm / rm、既定 lt), maxw(100〜1080、870), bg(画面の背景) |
+| rect | x, y（左上）, w, h, `fill` か `outline` の少なくとも1つ | radius(0〜60、0), width(1〜20、4), alpha(0.1〜1、1), grow(none / x / y、none) |
+| circle | cx, cy, r(4〜540), `fill` か `outline` の少なくとも1つ | width, alpha（rect と同じ） |
+| line | points（2〜20点の `[x, y]`）, color | width(2〜30、6), arrow(false。終点に矢じり) |
+| ring | cx, cy, r(20〜540), width(2〜r), value(0〜1), color | track（下に敷く一周分の色、なし） |
+
+- count（text の数字が増える表示）：`to`（必須）、`from`(0)、`decimals`(0〜2、0)、`prefix`・`suffix`（1〜8文字。付けないときはキーを書かない）、`comma`(false)。
+- `bg`：文字が半透明のときに混ぜる色。カードの上の文字はカードの塗りの色にする（出てくる途中で縁が暗く見えないように）。
+- `grow`：出る動きの間に、四角を左端から横へ（x）・下端から上へ（y）伸ばす。自作の棒グラフ用。
+
+動き（enter / moves / exit）
+
+```json
+"enter": {"cue": 0, "delay": 0.0, "dur": 0.5, "ease": "out", "from": {"opacity": 0, "dy": 30}},
+"moves": [{"cue": 2, "dur": 0.5, "ease": "inout", "to": {"dy": -200, "scale": 0.8}}],
+"exit":  {"cue": 3, "dur": 0.4, "ease": "in", "to": {"opacity": 0}}
+```
+
+- 状態は4つ：`opacity`(0〜1)、`dx`・`dy`（基準位置からのずれ、−1500〜1500）、`scale`(0.2〜3)。基準は opacity 1・dx 0・dy 0・scale 1。
+- `enter.from` は出る前の状態（書かない値は基準）。`moves[].to`（値を1つ以上書く）と `exit.to`（省略可）は動いたあとの状態で、書かない値は直前を引き継ぐ。
+- 開始 = `cue` 番目のセリフの開始 + `delay`（0〜5秒）。`dur` は 0〜3秒（既定 0.5）。どの動きも前の動きが終わってから始める。
+  同じ cue の中の順番はスキーマ、cue をまたぐ順番は lint で調べる。cue が前の動きより小さいとスキーマでエラー。
+- `ease`：out（既定）/ in / inout / linear / back（少し行き過ぎて戻る）。
+- line は線を引く・ring は回る・count は増える・grow の四角は伸びる。どれも enter の dur の間に進む。
+- 描くときの不透明度は `alpha` × 動きの opacity。
+
 ---
 
 ## 5. 設計判断の記録
@@ -181,6 +227,10 @@ end（締め。見出しなし）
 - Windows のフォント（2026/9/30、ひが選択）：Linux と同じ Noto Sans CJK 2.004 の OTC を GitHub から取ってくる。文字幅をそろえて lint の判定を一致させるため。場所は環境変数 `MOVIE_MAKER_FONT_BOLD` / `MOVIE_MAKER_FONT_REGULAR` で変えられる。
 - Windows のセットアップ（2026/9/30、ひが選択）：setup.sh とは別に setup.ps1 を作る。Windows からは Linux 側の動作を確かめられないので、setup.sh には手を入れない。Python は `.venv` に入れる。
 - 描画の RGBA 対応と色名 card 追加（2026/12/01、canvas ステップ1）：build.Job.frame を ImageDraw.Draw(img, "RGBA") に変更し、draw.PALETTE と schema.Color に card を追加。Windows（Pillow 13.0.0・Noto Sans CJK）で samples/opus55_full.json 全9シーン・107コマ（0.5秒・中間・最後・各要素の出現途中）の変更前後が全画素一致、schema_negative 26/26・lint_negative 12/12 を確認。
+- canvas 型（2026/12/01、ひと合意。詳細は DESIGN.md）：台本はデータのまま（コードは書かせない）、動きは cue ＋ delay で決める、既存の lint の判定を canvas にもかける、Claude が描画結果を見て直すための sheet を足す。既存7型は残し、済むならそちらを使う。
+- canvas の lint は2回（2026/12/01、Codex のレビューを受けて）：声の前は仮の長さ（セリフ1つ3秒）で調べ、2つの部品の関係で決まる判定（文字の重なり・枠またぎ・cue をまたぐ順番）は警告にとどめる。声のあと、`scene` / `all` の描画前に実際の長さで全部をエラーとして調べ直す。調べる時刻は各動きが終わった「落ち着いた時刻」で、動いている途中は調べない。
+- canvas の実装（2026/12/11、ステップ2〜4。Claude 実装・Antigravity レビュー）：状態の計算（canvas.py）と描画を分け、lint は状態だけを使う。仮の長さの計算は build.draft_timeline で、lint と `sheet --draft` が同じものを使う。sheet は落ち着いた時刻を切り上げて、動きが終わった最初のコマを選ぶ。
+- skill の canvas 手順（2026/12/14、ステップ5）：`check` のあと canvas のシーンごとに `sheet --draft` を見て構図を直す。直す往復は2回まで。確認を待って止まる（手順4）前に済ませる。
 
 ---
 
@@ -242,6 +292,11 @@ Windows（setup.ps1、2026/9/30 に実行確認）
 - TikTok 実機で字幕などが UI にかぶらないか。
 - lint の安全範囲の上端 y=150 は仮の値（縦型SNSの上部タブを避ける目安）。実機で未確認。
 - lint が見ていないもの：出てくる途中（フェード・スライド中）の重なり／枠どうしの重なり／文字が別の枠の内側に完全に入り込む場合。
+  canvas でも、動いている途中（enter・moves・exit の最中）は調べない（画面の外からスライドで入る演出を許すため）。線・リングは安全範囲だけを調べ、文字との重なりは見ない。
+- lint は色の見分けやすさを見ない。たとえば `card` は背景に近い色なので、既存7型や canvas の文字色にすると、ほとんど見えなくてもエラーにならない。
+- 見出しが長く2行以上に折り返すと下線（y 340〜346）と重なって見えるが、lint は検出しない（既存7型と canvas で同じ）。
+- canvas を含む動画を、VOICEVOX の声で最後まで作った確認はまだない（ステップ2〜4はクラウドの Linux で仮の声の長さだけで確認）。Windows での確認は DESIGN.md 6章ステップ5の終わりの条件。
+- 部品の上限 40 個は仮の値。実際の canvas シーンで描画速度を測り直す（DESIGN.md 7章）。
 - Windows（VOICEVOX 0.25.2 の HTTP API）と Linux（CORE 0.17.0）で、同じ台本でも声の長さがわずかに違う（opus55_full：Windows 141.3秒、Linux 140.7秒）。聞いた印象の差は未確認。
 - tests/compare_legacy.py は Windows では動かない（legacy/make_video.py のフォントの場所が Linux 固定のまま）。画素比較は Linux 側で行う前提。
 - opus55_full.json の sources は Anthropic 公式の1件だけ。注意点シーンの出典（Artificial Analysis、Wccftech 経由）の URL が入っていない。また各 URL が実在するかも未確認（事実確認は人が行う範囲）。
