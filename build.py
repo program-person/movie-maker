@@ -287,7 +287,8 @@ if __name__ == "__main__":
         job.frame(s, tl[s], float(rest[1])).save(rest[2])
     elif cmd == "sheet":
         args = [a for a in rest if a != "--draft"]
-        if len(args) != 2:                   # 打ち間違い・余分・不足は使い方を出して止める
+        # 打ち間違い・余分・不足、数字でない・範囲外のシーン番号は使い方を出して止める
+        if len(args) != 2 or not args[0].isdigit() or int(args[0]) >= len(job.script.scenes):
             sys.exit(__doc__)
         cmd_sheet(job, int(args[0]), args[1], "--draft" in rest)
     else:
