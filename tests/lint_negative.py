@@ -86,6 +86,13 @@ SWAP_OK = [T("a", "先に出る文字", 200, 600, exit={"cue": 1, "dur": 0.4, "t
 BOX = {"id": "box", "kind": "rect", "x": 100, "y": 500, "w": 300, "h": 100, "fill": "card", "enter": {"cue": 0}}
 RING = {"id": "dot", "kind": "circle", "cx": 540, "cy": 800, "r": 150, "outline": "acc", "enter": {"cue": 0}}
 DRAFT = [[3.0, 3.0]]
+# シーンの最後（長さ − 0.3 秒）より後に落ち着く部品。セリフ2つで最後のシーンなので、仮の長さでは
+# 2つめの cue 3.52秒・長さ 7.73秒（コマ単位に丸めた値）・シーンの最後 7.43秒
+LATE_ENTER = [{**BOX, "enter": {"cue": 1, "delay": 5.0}}]                    # 終わり 9.02秒
+LATE_MOVE = [{**BOX, "moves": [{"cue": 1, "delay": 4.0, "to": {"dy": 40}}]}]  # 終わり 8.02秒
+# 仮の長さ（3秒）では間に合う（終わり 5.02秒）が、2つめのセリフが 0.5秒だと長さ 5.23秒・最後 4.93秒で間に合わない
+LATE_ACTUAL = [{**BOX, "enter": {"cue": 1, "delay": 1.0}}]
+SHORT_LAST = [[3.0, 0.5]]
 
 # 字幕の先頭の「、」は字幕の折り返し（draw.wrap_sub）が描かないので、行頭に出る「」」で確かめる
 SUB_HEAD = [{"text": "」から始まる字幕なのだ。", "speak": "から始まる字幕なのだ。"}, LINES[1]]
@@ -136,6 +143,13 @@ CANVAS = [
      {"num": "01", "title": "大事なこと\n、先に書く"}),
     ("speak の英字", [T("t", "ふつうの文字", 200, 600)], "draft", None, "warn", "lines[0].speak に英字 ['Claude']",
      {"lines": SPEAK_EN}),
+    ("シーンの最後より後に出終わる（仮の長さ：警告）", LATE_ENTER, "draft", None, "warn",
+     "部品 box: enter の終わり 9.02秒 がシーンの最後（7.43秒"),
+    ("シーンの最後より後に出終わる（実際の長さ：エラー）", LATE_ENTER, "actual", DRAFT, "error",
+     "部品 box: enter の終わり 9.02秒 がシーンの最後"),
+    ("シーンの最後より後に moves が終わる", LATE_MOVE, "actual", DRAFT, "error", "部品 box: moves[0] の終わり 8.02秒"),
+    ("実際の長さでシーンの最後に間に合わない", LATE_ACTUAL, "actual", SHORT_LAST, "error",
+     "部品 box: enter の終わり 5.02秒 がシーンの最後（4.93秒"),
     ("見出しと部品の文字が重なる（文の言い方）", [T("t", "見出しに重なる", 70, 250)], "actual", DRAFT, "error",
      "の見出し と t:", {"num": "01", "title": "見出し"}),
 ]
@@ -177,6 +191,11 @@ NORMAL = [
     ("入れ替わりで出る2つの文字（実際の長さが長い）", SWAP_OK, "actual", [[6.0, 6.0]]),
     ("仮の長さでは別々の2つの文字", SWAP_LATE, "draft", None),
     ("円の内側に収まる文字", [RING, {**T("t", "円の中", 540, 800), "anchor": "mm"}], "actual", DRAFT),
+    ("仮の長さではシーンの最後に間に合う", LATE_ACTUAL, "draft", None),
+    ("シーンの最後の直前に落ち着く（終わり 7.42秒）", [{**BOX, "enter": {"cue": 1, "delay": 3.4}}], "actual", DRAFT),
+    # exit は消える途中でシーンが終わってもよい（シーンの最後より後に始まり、長さより後に終わる）
+    ("シーンの最後より後の exit", [{**BOX, "exit": {"cue": 1, "delay": 4.0, "dur": 1.0, "to": {"opacity": 0}}}],
+     "actual", DRAFT),
     ("下から画面に入ってくる文字（動きの途中は調べない）",
      [{**T("t", "入ってくる", 200, 600), "enter": {"cue": 0, "from": {"dy": 1400}}}], "draft", None),
 ]
@@ -207,13 +226,16 @@ def scene_stops(elements, durs):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-ok, out = scene_stops(SWAP_LATE, SHORT)
-if ok and "描画前の再チェック" in out:
-    print(f"[OK] canvas scene の前で止まる: {out.splitlines()[-1]}")
-else:
-    cng += 1
-    print(f"[NG] canvas scene の前で止まらない: {out[-300:]}")
+STOPS = [("同時に出る2つの文字", SWAP_LATE, SHORT, "部品 a と b"),
+         ("シーンの最後に間に合わない部品", LATE_ACTUAL, SHORT_LAST, "部品 box: enter の終わり")]
+for name, els, durs, key in STOPS:
+    ok, out = scene_stops(els, durs)
+    if ok and "描画前の再チェック" in out and key in out:
+        print(f"[OK] canvas scene の前で止まる（{name}）: {out.splitlines()[-1]}")
+    else:
+        cng += 1
+        print(f"[NG] canvas scene の前で止まらない（{name}）: {out[-300:]}")
 
-total = len(CANVAS) + CANVAS_EXTRA + len(NORMAL) + 1
+total = len(CANVAS) + CANVAS_EXTRA + len(NORMAL) + len(STOPS)
 print(f"canvas: {total - cng}/{total} 件が期待どおり")
 sys.exit(1 if ng or cng else 0)

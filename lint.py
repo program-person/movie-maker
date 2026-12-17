@@ -12,7 +12,8 @@
 canvas 型（DESIGN.md 5.6）は部品が動いたり消えたりするので、各部品の enter と moves が終わった時刻
 （落ち着いた時刻）ごとに、その時刻に落ち着いて見えている部品を調べる。
 - check / voice のとき：セリフを仮に1つ3秒とした時刻で調べる。部品1つで決まる判定（はみ出し・字幕枠）は
-  エラー、2つの部品の関係で決まる判定（文字の重なり・枠またぎ）と cue をまたぐ動きの順番は警告
+  エラー、2つの部品の関係で決まる判定（文字の重なり・枠またぎ）と cue をまたぐ動きの順番、
+  シーンの最後より後に落ち着く動きは警告
 - scene / all の描画の前（recheck）：合成済みの実際の長さで、すべてをエラーとして調べ直す
 """
 import re
@@ -226,14 +227,17 @@ def _circle_inside(box, c):
     return all((x - cx) ** 2 + (y - cy) ** 2 <= r * r for x in (box[0], box[2]) for y in (box[1], box[3]))
 
 
-def lint_canvas(script, s, cues, final):
-    """canvas のシーン s を、cue の時刻 cues で調べて (errors, warnings) を返す。
-    final=False は声を作る前（仮の長さ）：2つの部品の関係と cue をまたぐ順番は警告にとどめる。
-    final=True は描画の前（実際の長さ）：すべてエラー"""
+def lint_canvas(script, s, sc_t, final):
+    """canvas のシーン s を、タイムライン sc_t（build.make_timeline の1シーン分。cue の時刻と長さ）で調べて
+    (errors, warnings) を返す。
+    final=False は声を作る前（仮の長さ）：声の長さで結果が変わる判定（2つの部品の関係、cue をまたぐ順番、
+    シーンの最後との前後）は警告にとどめる。final=True は描画の前（実際の長さ）：すべてエラー"""
+    from build import SHEET_TAIL          # sheet の最後のコマと同じ（build は lint を使うので、ここで読み込む）
     sc = script.scenes[s]
+    cues = sc_t["cues"]
     cr = sc.credit or script.meta.credit
     tag = f"scene {s}(canvas)"
-    pair = {}                 # 2つの部品の関係・順番：キー → 文（同じものは最初の時刻だけ）
+    pair = {}                 # 声の長さで変わるもの（2つの部品の関係・順番・シーンの最後との前後）：キー → 文
     single = {}               # 部品1つで決まるもの
     warns = {}
 
@@ -279,7 +283,18 @@ def lint_canvas(script, s, cues, final):
                 pair[("order", el.id, nn)] = (f"{tag} の部品 {el.id}: {nn} が前の {pn} の終わる前に始まる"
                                                f"（{pn} の終わり {_end(p, cues):.2f}秒、{nn} の開始 {_begin(n, cues):.2f}秒）")
 
-    # 2) 落ち着いた時刻ごとに、落ち着いて見えている部品を記録して調べる
+    # 2) シーンの最後（長さ − 0.3 秒、sheet の最後のコマ）より後に落ち着く動き。落ち着いた姿が映らず、
+    #    sheet でも最後のコマに寄せられて気づけない。exit は消える途中でシーンが終わってもよいので調べない
+    last = sc_t["len"] - SHEET_TAIL
+    for el in sc.elements:
+        for name, m in [("enter", el.enter)] + [(f"moves[{i}]", mv) for i, mv in enumerate(el.moves)]:
+            if _end(m, cues) > last + schema.MOVE_EPS:
+                pair[("late", el.id)] = (f"{tag} の部品 {el.id}: {name} の終わり {_end(m, cues):.2f}秒 がシーンの最後"
+                                        f"（{last:.2f}秒 = 長さ {sc_t['len']:.2f}秒 − {SHEET_TAIL:g}秒）より後で、"
+                                        f"落ち着いた姿が映らない")
+                break                                   # 後の動きはもっと遅いので、最初の1つだけ
+
+    # 3) 落ち着いた時刻ごとに、落ち着いて見えている部品を記録して調べる
     for t in settle_times(sc, cues):
         when = f"（{t:.2f}秒の時点）"
         shown = []                                  # (部品 id, item)
@@ -343,7 +358,7 @@ def recheck(script, tl):
     errors = []
     for s, sc in enumerate(script.scenes):
         if sc.type == "canvas":
-            errors += lint_canvas(script, s, tl[s]["cues"], final=True)[0]
+            errors += lint_canvas(script, s, tl[s], final=True)[0]
     return errors
 
 
@@ -365,7 +380,7 @@ def lint(script):
     errors, warns = [], []
     for s, sc in enumerate(script.scenes):
         if sc.type == "canvas":
-            e, w = lint_canvas(script, s, tl[s]["cues"], final=False)
+            e, w = lint_canvas(script, s, tl[s], final=False)
         else:
             e, w = lint_scene(script, s)
         errors += e; warns += w
