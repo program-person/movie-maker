@@ -30,7 +30,7 @@ def mix(voice, bgm):
             f"[{bgm}:a]volume=0.2[bg];"
             "[bg][v1]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=400[bgd];"
             "[bgd][v2]amix=inputs=2:duration=first:normalize=0")
-TP_MARGIN = 0.5      # AAC 変換でピークが少し上がる分（実測 +0.2dB）の余裕
+TP_MARGIN = 1.0      # AAC 変換でピークが上がる分の余裕（+0.2dB だったが、2026/12 に +0.6dB で上限を超えた例があり 0.5→1.0）
 LUFS_TOL = 1.0       # verify で許容するラウドネスのずれ（LU）
 
 
