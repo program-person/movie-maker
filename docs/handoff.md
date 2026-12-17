@@ -41,7 +41,7 @@
 | lint.py | 描画前チェック（はみ出し・重なり・枠からのはみ出し・行頭禁則・speak の英字）。`check` / `voice` / `all` から自動で呼ばれる。canvas は `scene` / `all` の描画前に実際の声の長さでもう一度調べる |
 | .claude/skills/movie-maker/ | skill 本体。SKILL.md（共通：流れ・台本の書き方）＋ references/chat.md（claude.ai）・claude-code.md（Windows）。Claude Code はこの場所から自動で読み込む。claude.ai にはこのフォルダを zip にしてアップロード |
 | tests/schema_negative.py | わざと壊した台本46件（既存26・canvas 20）がスキーマで弾かれるか |
-| tests/lint_negative.py | わざと壊した台本12件を lint が見つけるか。canvas は29件（異常・正常・`scene` の前で止まるか）が期待どおりか |
+| tests/lint_negative.py | わざと壊した台本12件を lint が見つけるか。canvas は37件（異常・正常・`scene` の前で止まるか）が期待どおりか |
 | tests/canvas_state.py | canvas の状態の計算（開始前・境界・途中・dur 0・moves・exit・`back`・`to` の引き継ぎ）29件 |
 | tests/verify_negative.py | 完成 mp4 をわざと壊した5件を verify が見つけるか |
 | DESIGN.md | canvas 型と sheet の設計（ひ合意 2026/12/01）と、実装ステップ・レビューの記録 |
@@ -231,6 +231,7 @@ canvas（図解。部品を座標と動きつきで自由に置く。設計の�
 - canvas の lint は2回（2026/12/01、Codex のレビューを受けて）：声の前は仮の長さ（セリフ1つ3秒）で調べ、2つの部品の関係で決まる判定（文字の重なり・枠またぎ・cue をまたぐ順番）は警告にとどめる。声のあと、`scene` / `all` の描画前に実際の長さで全部をエラーとして調べ直す。調べる時刻は各動きが終わった「落ち着いた時刻」で、動いている途中は調べない。
 - canvas の実装（2026/12/11、ステップ2〜4。Claude 実装・Antigravity レビュー）：状態の計算（canvas.py）と描画を分け、lint は状態だけを使う。仮の長さの計算は build.draft_timeline で、lint と `sheet --draft` が同じものを使う。sheet は落ち着いた時刻を切り上げて、動きが終わった最初のコマを選ぶ。
 - skill の canvas 手順（2026/12/14、ステップ5）：`check` のあと canvas のシーンごとに `sheet --draft` を見て構図を直す。直す往復は2回まで。確認を待って止まる（手順4）前に済ませる。
+- canvas のシーンの最後より後に落ち着く動き（2026/12/18、PR #3 の独立レビューの指摘）：enter・moves がシーンの最後（長さ − 0.3 秒＝ sheet の最後のコマ）より後に終わると、声の前は警告、描画前の再チェックではエラー。exit は調べない。それまでは lint も sheet も何も言わず、sheet は最後のコマに寄せていた。
 
 ---
 
