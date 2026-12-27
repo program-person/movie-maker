@@ -3,7 +3,7 @@
   python3 lint.py 台本.json      # build.py check / voice からも呼ばれる
 
 エラー（止める）：画面の安全範囲からのはみ出し／本文と字幕枠の重なり／文字どうしの重なり／
-                  文字がカードや枠の境界をまたぐ
+                  文字がカードや枠の境界をまたぐ／表の文字がセルに入らない／折れ線の幅が足りない・年の間隔がずれている
 警告（表示だけ）：行頭禁則／speak に残った英字
 
 描画関数は変えず、描画の受け口（ImageDraw）を「描いた位置を記録してから本物に渡す」記録係に差し替えて、
@@ -22,6 +22,7 @@ import sys
 from PIL import Image, ImageDraw
 
 import canvas
+import charts
 import schema
 from draw import W, H, BG, X0, X1, NO_HEAD, subtitle, header, credit
 from scenes import RENDERERS
@@ -130,12 +131,15 @@ def lint_scene(script, s):
                 errors.append(f"{tag}: 「{_short(txt)}」が枠からはみ出す（文字 y {box[1]:.0f}〜{box[3]:.0f}／"
                               f"x {box[0]:.0f}〜{box[2]:.0f}、枠 y {rb[1]:.0f}〜{rb[3]:.0f}／x {rb[0]:.0f}〜{rb[2]:.0f}）")
 
-    # 5) 行頭禁則（描かれた各行の先頭。本文と字幕の両方）
+    # 5) 表・折れ線：セルに入らない、グラフの幅が足りないなど
+    errors += [f"{tag}: {m}" for m in charts.problems(sc)]
+
+    # 6) 行頭禁則（描かれた各行の先頭。本文と字幕の両方）
     for kind, box, txt, _ in body + [it for items in subs for it in items]:
         if txt and txt[0] in NO_HEAD:
             warns.append(f"{tag}: 行頭に「{txt[0]}」がある行「{_short(txt)}」")
 
-    # 6) speak の英字
+    # 7) speak の英字
     warns += _speak_warns(sc, tag)
     return errors, warns
 

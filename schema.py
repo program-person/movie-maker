@@ -1,12 +1,14 @@
 """台本JSONのスキーマ定義
 
 対応する型：hook（つかみ）／list（箇条書き・注意点）／tier（位置づけ）／bars（棒グラフ）／
-price（料金の比較）／cards（数字を大きく見せる事例）／end（締め）／canvas（部品を自由に並べる。DESIGN.md 5章）
+price（料金の比較）／cards（数字を大きく見せる事例）／end（締め）／canvas（部品を自由に並べる。DESIGN.md 5章）／
+table（表）／linechart（折れ線グラフ）（docs/table-linechart-design.md）
 型を増やすときは、Scene の Union に追加し、timed() で cue を持つ要素を返す。
 """
+from decimal import Decimal
 from typing import Annotated, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
 
 def _blank(v) -> bool:
@@ -231,6 +233,103 @@ class EndScene(SceneBase):
     def timed(self): return _each("items", self.items)
 
 
+# ---------- table・linechart（docs/table-linechart-design.md） ----------
+def _check_cell(v):
+    """表の文字：手動改行（\\n）は1つまで。空の行は作らせない"""
+    if v is not None:
+        parts = v.split("\n")
+        if len(parts) > 2:
+            raise ValueError("表の文字は2行まで（\\n は1つまで）")
+        if any(p.strip() == "" for p in parts):
+            raise ValueError("表の文字に空の行がある")
+    return v
+
+
+def _check_one_line(v):
+    if v is not None and "\n" in v:
+        raise ValueError("改行は使えません（1行で書く）")
+    return v
+
+
+Cell = Annotated[str, Field(min_length=1), AfterValidator(_check_cell)]
+OneLine = Annotated[str, Field(min_length=1), AfterValidator(_check_one_line)]
+
+
+class TableColumn(Strict):
+    name: Cell
+    highlight: bool = False            # True の列だけ文字をオレンジ・地をカードの色にする（1列まで）
+
+
+class TableRow(Timed):
+    label: Cell                                             # 左端の項目名
+    cells: list[Optional[Cell]] = Field(min_length=1)       # columns と同じ個数。None（null）は値がない＝「—」
+
+
+class TableScene(Header):
+    """表（行ごとに出る）。長い文字は自動で折り返さず、入らなければ lint で止める"""
+    type: Literal["table"]
+    columns: list[TableColumn] = Field(min_length=1, max_length=3)   # 左端の項目の列は数えない
+    rows: list[TableRow] = Field(min_length=2, max_length=6)
+    note: Optional[Cued] = None
+
+    def timed(self): return _each("rows", self.rows) + _opt("note", self.note)
+
+    @model_validator(mode="after")
+    def check_table(self):
+        for i, r in enumerate(self.rows):
+            if len(r.cells) != len(self.columns):
+                raise ValueError(f"rows[{i}].cells は {len(self.columns)} 個必要（columns と同数）")
+        if sum(c.highlight for c in self.columns) > 1:
+            raise ValueError("highlight を true にできる列は1つまで")
+        return self
+
+
+def decimals_of(v: float) -> int:
+    """小数の桁数（台本に書いたとおりの桁。66.4 → 1、82 → 0）"""
+    return 0 if v == int(v) else -Decimal(repr(v)).as_tuple().exponent
+
+
+LineColor = Literal["fg", "sub", "acc", "warn", "gray", "blue"]     # card は背景に近く、線が見えないので使わない
+
+
+class LineSeries(Timed):
+    """線1本。None（null）の所で線を切る"""
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    name: OneLine
+    color: LineColor
+    values: list[Optional[Annotated[float, Field(gt=-1e12, lt=1e12)]]]    # x と同じ個数
+
+    @model_validator(mode="after")
+    def check_values(self):
+        vals = [v for v in self.values if v is not None]
+        if len(vals) < 2:
+            raise ValueError(f"{self.name}: 値が2つ以上必要（数字1つなら cards を使う）")
+        if any(decimals_of(v) > 2 for v in vals):
+            raise ValueError(f"{self.name}: 小数は2桁まで")
+        return self
+
+
+class LinechartScene(Header):
+    """折れ線グラフ（線ごとに左から右へ伸びる）。横軸の間隔は必ず等しい"""
+    type: Literal["linechart"]
+    x: list[OneLine] = Field(min_length=2, max_length=12)
+    series: list[LineSeries] = Field(min_length=1, max_length=3)
+    unit: Optional[Annotated[OneLine, Field(max_length=3)]] = None
+    zero: bool = True                  # False なら縦軸を途中から始める（注記が自動で出る）
+    note: Optional[Annotated[Cued, AfterValidator(lambda n: (_check_one_line(n.text), n)[1])]] = None
+
+    def timed(self): return _each("series", self.series) + _opt("note", self.note)
+
+    @model_validator(mode="after")
+    def check_chart(self):
+        for i, s in enumerate(self.series):
+            if len(s.values) != len(self.x):
+                raise ValueError(f"series[{i}].values は {len(self.x)} 個必要（x と同数）")
+        if len({s.color for s in self.series}) != len(self.series):
+            raise ValueError("series の color が重複（線を色で見分けるため、同じ色は1回だけ）")
+        return self
+
+
 # ---------- canvas（DESIGN.md 5章） ----------
 class CStrict(Strict):
     # canvas の数はすべて有限の値に限る（NaN・無限大を弾く。範囲のない count の値のため）
@@ -417,7 +516,7 @@ class CanvasScene(SceneBase):
 
 # type の値を見て、どのクラスで検証するかを決める（discriminated union）
 Scene = Annotated[Union[HookScene, ListScene, TierScene, BarsScene, PriceScene, CardsScene, EndScene,
-                        CanvasScene],
+                        CanvasScene, TableScene, LinechartScene],
                   Field(discriminator="type")]
 
 

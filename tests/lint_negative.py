@@ -1,6 +1,6 @@
 """わざと壊した台本を lint が見つけるかの確認。python3 tests/lint_negative.py
 
-前半は既存の7型、後半は canvas（DESIGN.md 5.6・6章ステップ3）。
+前半は既存の7型、次に canvas（DESIGN.md 5.6・6章ステップ3）、最後に table・linechart。
 canvas は「声を作る前（仮の長さ）」と「描画の前の再チェック（実際の長さ）」の両方を確かめる。
 """
 import copy, json, shutil, subprocess, sys, tempfile
@@ -238,4 +238,65 @@ for name, els, durs, key in STOPS:
 
 total = len(CANVAS) + CANVAS_EXTRA + len(NORMAL) + len(STOPS)
 print(f"canvas: {total - cng}/{total} 件が期待どおり")
-sys.exit(1 if ng or cng else 0)
+
+
+# ---------- table・linechart（docs/table-linechart-design.md 6章） ----------
+charts_base = json.loads((ROOT / "samples/charts_demo.json").read_text(encoding="utf-8"))
+TWO = ["一行目\n二行目"] * 3
+YEARS = lambda ys: [f"{y}年" for y in ys]
+
+
+def one(k, **kw):
+    """見本の k 番目のシーンだけの台本（kw で中身を変える）"""
+    return {"meta": charts_base["meta"], "scenes": [{**copy.deepcopy(charts_base["scenes"][k]), **kw}]}
+
+
+def chart(x, *values, **kw):
+    """セリフ2つ、線は values の本数だけの折れ線"""
+    ser = [{"name": f"線{i}", "color": c, "values": v, "cue": 0} for i, (c, v) in enumerate(zip(("acc", "blue", "warn"), values))]
+    return one(4, x=x, series=ser, **{"unit": "円", "zero": True, **kw})
+
+
+LONG_CELL = one(0)
+LONG_CELL["scenes"][0]["rows"][2]["cells"][1] = "1か月前に連絡"
+TALL = one(1)
+for r in TALL["scenes"][0]["rows"]:
+    r["cells"] = TWO
+FOUR_SUBS = one(1)
+FOUR_SUBS["scenes"][0]["lines"][0]["text"] = "とても長い字幕が四行になる場合を確かめるための文章なのだ" * 3
+
+# (名前, 台本, エラー文の一部。None なら正常＝エラーも警告もない)
+CHARTS = [
+    ("セルが列に入らない", LONG_CELL, "rows[2].cells[1]「1か月前に連絡」が列に入らない（1行の目安は全角5文字）"),
+    ("項目名が列に入らない", one(0, rows=[{"label": "とても長い項目の名前", "cells": ["a", "b", "c"], "cue": 0}] * 2),
+     "rows[0].label「とても長い項目の名前」が列に入らない"),
+    ("列の見出しが入らない", one(0, columns=[{"name": "無料"}, {"name": "とても長い見出し"}, {"name": "上位"}]),
+     "columns[1].name「とても長い見出し」が列に入らない"),
+    ("表が縦に入らない", TALL, "表が縦に"),
+    ("字幕が4行になって表と重なる", FOUR_SUBS, "字幕枠と重なる"),
+    ("数字が長くグラフの幅が足りない", chart(["1月", "2月"], [0, 1234567]), "グラフの幅が足りない"),
+    ("数字が極端に長い", chart(["1月", "2月"], [-99999999999.25, 99999999999.25]), "グラフの幅が足りない"),
+    ("横軸の文字が長すぎる", chart(["とても長い横軸の文字その一です。まだ続きます", "とても長い横軸の文字その二です。まだ続きます"], [1, 2]), "横にはみ出し"),
+    ("横軸の年の間隔が違う", chart(YEARS([2000, 2010, 2015]), [1, 2, 3]), "年の間隔がそろっていない"),
+    ("凡例が横にはみ出す", one(2, series=[{**s, "name": "とても長いサービスの名前です"} for s in charts_base["scenes"][2]["series"]]),
+     "横にはみ出し"),
+    ("正常：年の間隔が5年ずつ", chart(YEARS([2000, 2005, 2010]), [1, 2, 3]), None),
+    ("正常：抜けた年を null にする", chart(YEARS([2000, 2005, 2010, 2015]), [1, None, 2, 3]), None),
+    ("正常：全部 0", chart(["1月", "2月"], [0, 0]), None),
+    ("正常：途中から始める軸で全部同じ値", chart(["1月", "2月"], [5, 5], zero=False), None),
+    ("正常：近い値が3つ", chart(["1月", "2月"], [10, 50], [20, 50], [30, 50.5]), None),
+    ("正常：0 まで下がって途中で終わる線", chart(["1月", "2月", "3月", "4月"], [1, 2, 3, 4], [4, 2, 0, None]), None),
+    ("正常：最後の1つ前で終わる線", chart(list("abcdefghijkl"), [-50.5] * 12, [12.5] * 11 + [None]), None),
+    ("正常：単位と注記なし", chart(["1月", "2月"], [1, 2], unit=None, note=None), None),
+]
+hng = 0
+for name, d, key in CHARTS + [(f"正常：見本 {k}", one(k), None) for k in range(5)]:
+    errors, warns = lint.lint(Script.model_validate(d))
+    hit = [m for m in errors if key and key in m]
+    if hit or (key is None and not errors and not warns):
+        print(f"[OK] charts {name}: {hit[0] if hit else 'エラー・警告なし'}")
+    else:
+        hng += 1
+        print(f"[NG] charts {name}: エラー {errors[:3]} / 警告 {warns[:2]}")
+print(f"charts: {len(CHARTS) + 5 - hng}/{len(CHARTS) + 5} 件が期待どおり")
+sys.exit(1 if ng or cng or hng else 0)

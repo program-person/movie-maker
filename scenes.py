@@ -2,6 +2,7 @@
 from draw import (W, X0, X1, BG, FG, SUB, ACC, WARN, CARD, GRAY, PALETTE,
                   F, clamp, ease, mix, appear, para, header, card, credit)
 import canvas
+import charts
 
 CX = (X0 + X1) // 2
 
@@ -126,4 +127,5 @@ def end(d, t, sc, c, cr):
 
 
 RENDERERS = {"hook": hook, "list": list_, "tier": tier, "bars": bars,
-             "price": price, "cards": cards, "end": end, "canvas": canvas.render}
+             "price": price, "cards": cards, "end": end, "canvas": canvas.render,
+             "table": charts.table, "linechart": charts.linechart}
