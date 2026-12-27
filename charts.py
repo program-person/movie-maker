@@ -1,7 +1,7 @@
 """table（表）と linechart（折れ線グラフ）の配置の計算と描画（docs/table-linechart-design.md）
 
 table_layout() / chart_layout() … 台本の中身から位置と大きさを決める（描かない）
-problems()                      … 配置に入りきらない所などの一覧。lint が呼ぶ
+problems() / late()             … 配置に入りきらない所、シーンの最後までに出そろわない所の一覧。lint が呼ぶ
 table() / linechart()           … scenes.RENDERERS に登録する描画。配置の結果から描く
 
 罫線・目盛線は四角ではなく線（d.line）で描く。四角にすると、lint が近くの文字を「枠をまたぐ」と判定するため。
@@ -32,6 +32,9 @@ def _once(calc, sc):
 def _at(c, x):
     """要素 x を出す時刻（scenes.at と同じ）"""
     return c[x.cue] + x.delay
+
+
+ROW_DUR = 0.5                    # 表の行と注記が出そろうまでの秒数（draw.appear の既定）
 
 
 def _w(s, size, bold=True):
@@ -133,12 +136,13 @@ def table_problems(sc):
 
 # ---------- 折れ線 ----------
 P_TOP, P_BOTTOM = 490, 1090      # グラフの上端・下端
-LEGEND_Y, UNIT_Y, XLABEL_Y = 380, 432, 1106
+LEGEND_Y, UNIT_Y, XLABEL_Y = 380, 432, 1116
 MIN_PLOT_W = 450                 # グラフの横幅の下限。これより狭ければ単位を変えてもらう
 END_SIZE, END_GAP = 44, 54       # 終わりの数字の大きさと、縦の間隔の下限
 MID_SIZE = 36                    # 途中で終わる線の数字の大きさ
 LINE_W = 7
 DRAW_DELAY, DRAW_DUR = 0.2, 1.5  # 線は cue の 0.2 秒後（bars と同じ）から 1.5 秒で伸びる
+END_LEAD, END_DUR = 0.2, 0.3     # 終わりの数字は、線が伸びきる 0.2 秒前から 0.3 秒で出る
 YEAR = re.compile(r"([0-9]{4})(?:年度?)?")
 
 
@@ -179,12 +183,15 @@ def chart_layout(sc):
     if sc.zero:
         lo, hi = min(lo, 0.0), max(hi, 0.0)
     if lo == hi:                                     # 全部 0、または途中から始める軸で全部同じ値
-        lo, hi = (0.0, 1.0) if sc.zero else (lo - 1, hi + 1)
+        lo, hi = (0.0, 1.0) if sc.zero else (max(lo - 1, 0.0) if lo >= 0 else lo - 1, min(hi + 1, 0.0) if hi <= 0 else hi + 1)
     tv, tdec = ticks(lo, hi)
     dec, unit = max(decimals_of(v) for v in vals), sc.unit or ""
     ends = [fmt(next(v for v in reversed(s.values) if v is not None), dec) + unit for s in sc.series]
     px0 = X0 + max(_w(fmt(v, tdec), 28, False) for v in tv) + 34     # 左は目盛の文字
     px1 = X1 - max(_w(e, END_SIZE) for e in ends) - 30               # 右は終わりの数字
+    room = px1 - px0                                                 # 数字だけを考えたときの幅
+    px0 = max(px0, X0 - 8 + _w(sc.x[0], 28, False) / 2)             # 横軸の端の文字も画面に入れる
+    px1 = min(px1, X1 + 8 - _w(sc.x[-1], 28, False) / 2)
     n = len(sc.x)
     gap = max(px1 - px0, 1) / (n - 1)
     xs = [px0 + gap * i for i in range(n)]
@@ -195,27 +202,70 @@ def chart_layout(sc):
     for k, s in enumerate(sc.series):
         pts = [None if v is None else (xs[i], ys(v)) for i, v in enumerate(s.values)]
         last = max(i for i, p in enumerate(pts) if p)
-        lines.append(SimpleNamespace(pts=pts, first=next(p for p in pts if p), last=pts[last], end=ends[k], label_y=None))
+        lines.append(SimpleNamespace(pts=pts, first=next(p for p in pts if p), last=pts[last], end=ends[k], label_y=None, mid=None))
         if last == n - 1:
             right.append(lines[-1])
     for ln, y in zip(right, spread([ln.last[1] for ln in right], END_GAP, P_BOTTOM)):
         ln.label_y = y                               # 右端まで届く線だけ、グラフの右に数字を出す
-    return SimpleNamespace(ticks=[(v, fmt(v, tdec), ys(v)) for v in tv], px0=px0, px1=px1, xs=xs,
+    boxes = []
+    for ln in lines:
+        if ln.label_y is None:                       # 途中で終わる線の数字は、グラフの中の空いた所に出す
+            ln.mid = _mid_label(ln, lines, boxes, px0 - 14, px1 + 14)
+    return SimpleNamespace(ticks=[(v, fmt(v, tdec), ys(v)) for v in tv], px0=px0, px1=px1, xs=xs, room=room,
                            shown=[i for i in range(n) if (n - 1 - i) % every == 0], lines=lines,
                            cut=not tv[0] <= 0 <= tv[-1])
 
 
-def _mid_label(L, ln):
-    """グラフの途中で終わる線の数字の位置と anchor。自分の線に重ならない側に置く"""
+def _crosses(box, p, q, pad):
+    """線分 p-q（左から右）が、pad だけ広げた四角 box を通るか"""
+    l, r = max(p[0], box[0] - pad), min(q[0], box[2] + pad)
+    if l > r:
+        return False
+    y0, y1 = sorted(p[1] + (q[1] - p[1]) * (x - p[0]) / (q[0] - p[0]) for x in (l, r))
+    return y0 < box[3] + pad and box[1] - pad < y1
+
+
+def _lead(p, x, y, anchor):
+    """点 p から数字の位置 (x, y) への引き出し線の両端。斜めのときは点の横から出す"""
+    dx = {"m": 0, "l": 12, "r": -12}[anchor[0]]
+    side = (y > p[1]) - (y < p[1])                   # 下へ出すなら 1、上なら -1、真横なら 0
+    return (p[0] + dx, p[1] + side * (8 if dx else 14)), (x, y - side * 6)
+
+
+def _mid_label(ln, lines, boxes, left, right):
+    """グラフの途中で終わる線の数字の (x, y, anchor, 引き出し線の両端 or None)。点の上下・右・右上・右下、だめなら少しずつ
+    離れた所の順に、線・点・ほかの数字（boxes）と重ならない所を探す。終わりの点のすぐ近くにほかの線の点があるときは、
+    取り違えないよう必ず引き出し線を付ける。どこも空いていなければ None（lint で止まる）"""
     (x, y), w = ln.last, _w(ln.end, MID_SIZE)
     before = [p for p in ln.pts[:ln.pts.index(ln.last)] if p]
-    if before[-1][1] >= y:                           # 上がって（または平らに）終わる：点の上
-        pos, anchor = y - 22, "mb"
-    elif y + 22 + MID_SIZE * 1.2 <= P_BOTTOM:        # 下がって終わる：点の下
-        pos, anchor = y + 22, "mt"
-    else:                                            # 下に余地がない：右上
-        return min(x + 16, L.px1 + 14 - w), y - 14, "lb"
-    return min(max(x, L.px0 - 14 + w / 2), L.px1 + 14 - w / 2), pos, anchor
+    cx = min(max(x, left + w / 2), right - w / 2)
+    others = [p for o in lines if o is not ln for p in o.pts if p]
+    near = [p for p in others if math.dist(p, ln.last) < 40]
+    up = -1 if before[-1][1] >= y else 1             # 上がって（または平らに）終わる線は上、下がって終わる線は下を先に試す
+    spots = [(cx, y + 22 * up, False), (cx, y - 22 * up, False), (x + 24, y, False), (x + 16, y - 14, False), (x + 16, y + 14, False)]
+    if near:
+        spots, up = [], 1 if y > sum(p[1] for p in near) / len(near) else -1       # 近い点と反対の側へ離す
+    for far in (52, 84, 116):                        # 離すときは、どの点の数字か分かるように引き出し線を付ける
+        spots += [(px, y + far * k, True) for k in (up, -up) for px in (cx, x + 40, x - 40)]
+    spots += [(x + 40, y, True), (x - 40, y, True)]
+    segs = [(p, q) for o in lines for p, q in zip(o.pts, o.pts[1:]) if p and q]
+    dots = [p for o in lines for p in o.pts if p]
+    for px, py, lead in spots:
+        anchor = ("m" if px == cx else "l" if px > x else "r") + ("m" if py == y else "b" if py < y else "t")
+        b = F(MID_SIZE).getbbox(ln.end, anchor=anchor)
+        box = (px + b[0], py + b[1], px + b[2], py + b[3])
+        line = _lead(ln.last, px, py, anchor) if lead else None
+        new = [box] + ([(min(p[0] for p in line) - 2, min(p[1] for p in line), max(p[0] for p in line) + 2,
+                         max(p[1] for p in line))] if lead else [])          # 数字と引き出し線の範囲
+        if (left <= box[0] + 1 and box[2] <= right + 1 and UNIT_Y + 40 <= box[1] and box[3] <= P_BOTTOM + 10
+                and not any(_crosses(box, p, q, LINE_W / 2 + 3) for p, q in segs)
+                and not any(box[0] - 13 < p[0] < box[2] + 13 and box[1] - 13 < p[1] < box[3] + 13 for p in dots)
+                and not any(n[0] - 8 < o[2] and o[0] < n[2] + 8 and n[1] < o[3] and o[1] < n[3]
+                            for o in boxes for n in new)
+                and not any(n[0] - 6 < p[0] < n[2] + 6 and n[1] - 6 < p[1] < n[3] + 6 for n in new[1:] for p in others)):
+            boxes += new
+            return px, py, anchor, line
+    return None
 
 
 def linechart(d, t, sc, c, cr):
@@ -236,7 +286,7 @@ def linechart(d, t, sc, c, cr):
     for i in L.shown:
         d.text((L.xs[i], XLABEL_Y), sc.x[i], font=F(28, False), fill=mix(SUB, a0), anchor="ma")   # 文字の種類が違っても下がそろう
     for s, ln in sorted(zip(sc.series, L.lines), key=lambda p: p[0].color == "acc"):   # 主役（acc）を一番手前に
-        _series(d, t, _at(c, s) + DRAW_DELAY, s.color, ln, L)
+        _series(d, t, _at(c, s) + DRAW_DELAY, s.color, ln)
     x = X0
     if L.cut:
         para(d, x, NOTE_Y, CUT_NOTE, 26, SUB, a0, False, maxw=2000)
@@ -245,7 +295,7 @@ def linechart(d, t, sc, c, cr):
     credit(d, cr)
 
 
-def _series(d, t, st, color, ln, L):
+def _series(d, t, st, color, ln):
     g = ease((t - st) / DRAW_DUR)
     if g <= 0:
         return
@@ -261,15 +311,18 @@ def _series(d, t, st, color, ln, L):
         if p and p[0] <= edge + 0.5:                 # 点のまわりを背景の色で抜いて、線が交わっても見えるようにする
             for rr, f in ((r + 3, BG), (r, col)):
                 d.ellipse([p[0] - rr, p[1] - rr, p[0] + rr, p[1] + rr], fill=f)
-    a = appear(t, st + DRAW_DUR - 0.2, 0.3)
+    a = appear(t, st + DRAW_DUR - END_LEAD, END_DUR)
     if a <= 0:
         return
     fill = mix(ACC if color == "acc" else FG, a)
-    x, y = ln.last
     if ln.label_y is None:
-        mx, my, anchor = _mid_label(L, ln)
-        d.text((mx, my), ln.end, font=F(MID_SIZE), fill=fill, anchor=anchor)
+        if ln.mid:
+            mx, my, anchor, lead = ln.mid
+            if lead:
+                d.line(lead, fill=mix(col, a), width=3)
+            d.text((mx, my), ln.end, font=F(MID_SIZE), fill=fill, anchor=anchor)
         return
+    x, y = ln.last
     if abs(ln.label_y - y) > 6:                      # ほかの数字とぶつかってずらしたときは、点から引き出し線
         d.line([(x + 12, y), (x + 26, ln.label_y)], fill=mix(col, a), width=3)
     d.text((x + 30, ln.label_y), ln.end, font=F(END_SIZE), fill=fill, anchor="lm")
@@ -279,18 +332,62 @@ def chart_problems(sc):
     L = _once(chart_layout, sc)
     out = []
     if L.px1 - L.px0 < MIN_PLOT_W:
-        out.append(f"数字が長く、グラフの幅が足りない（{L.px1 - L.px0:.0f}、下限 {MIN_PLOT_W}）。単位を万・億などにして桁を減らす")
+        why, fix = (("数字が長く", "単位を万・億などにして桁を減らす") if L.room < MIN_PLOT_W else
+                    ("横軸の両端の文字が長く", "短く書く（「2026年度」→「26年度」など）"))
+        out.append(f"{why}、グラフの幅が足りない（{L.px1 - L.px0:.0f}、下限 {MIN_PLOT_W}）。{fix}")
     years = [YEAR.fullmatch(s) for s in sc.x]
     if all(years):
         ys = [int(m[1]) for m in years]
-        if len({b - a for a, b in zip(ys, ys[1:])}) > 1:
+        steps = {b - a for a, b in zip(ys, ys[1:])}
+        if min(steps) <= 0:
+            out.append("横軸の年が古い順に並んでいない（同じ年が2回あるか、順番が逆）")
+        elif len(steps) > 1:
             out.append("横軸の年の間隔がそろっていない。抜けた年を x に入れ、値は null にする")
+    for i, a in enumerate(sc.series):
+        out += [f"「{a.name}」と「{b.name}」の値が全部同じで、片方の線が隠れる。1本にまとめる"
+                for b in sc.series[i + 1:] if a.values == b.values]
+    out += [f"「{s.name}」の終わりの数字「{ln.end}」を置く場所がない（ほかの線や数字と重なる）。グラフを2つのシーンに分ける"
+            for s, ln in zip(sc.series, L.lines) if ln.label_y is None and ln.mid is None]
     return out
 
 
 PROBLEMS = {"table": table_problems, "linechart": chart_problems}
 
 
+def _texts(sc):
+    if sc.type == "table":
+        out = [c.name for c in sc.columns] + [s for r in sc.rows for s in [r.label, *r.cells] if s]
+    else:
+        out = [*sc.x, *(s.name for s in sc.series), sc.unit or ""]
+    return out + ([sc.note.text] if sc.note else [])
+
+
+def _no_glyph(texts):
+    """フォントにない文字（絵文字など。画面では四角になる）"""
+    f = F(40)
+    box = bytes(f.getmask("\U0010ffff"))              # どのフォントにもない文字 = 四角の絵
+    return sorted({ch for s in texts for ch in s if ch != "\n" and bytes(f.getmask(ch)) == box})
+
+
 def problems(sc):
     """新しく足した判定（docs/table-linechart-design.md 6章）。エラー文の一覧"""
-    return PROBLEMS[sc.type](sc) if sc.type in PROBLEMS else []
+    if sc.type not in PROBLEMS:
+        return []
+    bad = _no_glyph(_texts(sc))
+    return PROBLEMS[sc.type](sc) + ([f"フォントにない文字 {'・'.join(bad)}（四角で表示される）。○・×・△・✓ などに替える"] if bad else [])
+
+
+def late(sc, sc_t, tail):
+    """シーンの最後（長さ − tail 秒）までに出そろわない行・線・注記。sc_t は build.make_timeline の1シーン分"""
+    if sc.type not in PROBLEMS:
+        return []
+    if sc.type == "table":
+        parts = [(f"rows[{i}]", r, ROW_DUR) for i, r in enumerate(sc.rows)]
+    else:
+        parts = [(f"series[{i}]「{s.name}」", s, DRAW_DELAY + DRAW_DUR - END_LEAD + END_DUR) for i, s in enumerate(sc.series)]
+    if sc.note:
+        parts.append(("note", sc.note, ROW_DUR))
+    last = sc_t["len"] - tail
+    return [f"{name} が出そろうのは {_at(sc_t['cues'], x) + dur:.2f}秒 で、シーンの最後（{last:.2f}秒）に間に合わない。"
+            "delay を短くするか、前のセリフの cue にする"
+            for name, x, dur in parts if _at(sc_t["cues"], x) + dur > last + 1e-6]

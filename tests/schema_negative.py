@@ -99,10 +99,15 @@ CHARTS = [
     ("値が NaN", lambda d: LC(d)["series"][0]["values"].__setitem__(0, float("nan"))),
     ("値が無限大", lambda d: LC(d)["series"][0]["values"].__setitem__(0, float("inf"))),
     ("値が1兆", lambda d: LC(d)["series"][0]["values"].__setitem__(0, 1e12)),
+    ("値が −1兆", lambda d: LC(d)["series"][0]["values"].__setitem__(0, -1e12)),
+    ("値が文字列", lambda d: LC(d)["series"][0]["values"].__setitem__(0, "12")),
+    ("値が true", lambda d: LC(d)["series"][0]["values"].__setitem__(0, True)),
     ("小数3桁", lambda d: LC(d)["series"][0]["values"].__setitem__(0, 1.234)),
     ("線の cue が範囲外", lambda d: LC(d)["series"][0].update(cue=2)),
     ("横軸の文字に改行", lambda d: LC(d)["x"].__setitem__(0, "1\n月")),
     ("線の名前に改行", lambda d: LC(d)["series"][0].update(name="A\nB")),
+    ("単位に改行", lambda d: LC(d).update(unit="万\n人")),
+    ("折れ線の注記に改行", lambda d: LC(d).update(note={"text": "※a\nb", "cue": 0})),
     ("単位が4文字", lambda d: LC(d).update(unit="百万人分")),
 ]
 

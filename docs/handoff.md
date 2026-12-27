@@ -35,17 +35,17 @@
 | voice.py | 全セリフを合成。エンジンは実行環境で決まる（vv/ に CORE があれば core、なければ VOICEVOX の HTTP API）。durations.json と kana.txt（読み確認）を出力 |
 | draw.py | 描画の共通部品（色・フォント・イージング・折り返し・見出し・字幕・クレジット）。フォントは環境変数 → /usr/share/fonts → fonts/ の順に探す |
 | canvas.py | canvas 型の「時刻 t の部品の状態を計算する関数」と「状態から描く関数」。lint は状態の計算だけを使う |
-| charts.py | table・linechart の「配置を計算する関数」「描く関数」と、lint が呼ぶ `problems()`（セルに入らない・グラフの幅が足りないなど） |
+| charts.py | table・linechart の「配置を計算する関数」「描く関数」と、lint が呼ぶ `problems()`（セルに入らない・グラフの幅が足りないなど）・`late()`（シーンの最後までに出そろわない） |
 | scenes.py | シーン型ごとの描画関数と `RENDERERS = {type: 関数}` の対応表（canvas は canvas.py、table・linechart は charts.py を呼ぶ） |
 | bgm.py | numpy で BGM を生成。`python3 bgm.py <秒数> <出力wav>` |
 | samples/ | 台本サンプル（opus55_slice.json：hook＋list、opus55_full.json：全7型・9シーン、canvas_demo.json：canvas の部品と動きをすべて使う3シーン、charts_demo.json：表2シーン・折れ線3シーン） |
 | tests/compare_legacy.py | legacy と新描画を同じ cue で全コマ画素比較（ステップ3の合格判定） |
 | lint.py | 描画前チェック（はみ出し・重なり・枠からのはみ出し・行頭禁則・speak の英字）。`check` / `voice` / `all` から自動で呼ばれる。canvas は `scene` / `all` の描画前に実際の声の長さでもう一度調べる |
 | .claude/skills/movie-maker/ | skill 本体。SKILL.md（共通：流れ・台本の書き方）＋ references/chat.md（claude.ai）・claude-code.md（Windows）。Claude Code はこの場所から自動で読み込む。claude.ai にはこのフォルダを zip にしてアップロード |
-| tests/schema_negative.py | わざと壊した台本73件（既存26・canvas 20・表と折れ線 27）がスキーマで弾かれるか |
-| tests/lint_negative.py | わざと壊した台本12件を lint が見つけるか。canvas は37件（異常・正常・`scene` の前で止まるか）、表と折れ線は23件（異常10・正常13）が期待どおりか |
+| tests/schema_negative.py | わざと壊した台本78件（既存26・canvas 20・表と折れ線 32）がスキーマで弾かれるか |
+| tests/lint_negative.py | わざと壊した台本12件を lint が見つけるか。canvas は37件（異常・正常・`scene` の前で止まるか）、表と折れ線は38件が期待どおりか |
 | tests/canvas_state.py | canvas の状態の計算（開始前・境界・途中・dur 0・moves・exit・`back`・`to` の引き継ぎ）29件 |
-| tests/charts_layout.py | 表と折れ線の配置の計算（目盛・数字の書式・欠けた値・数字の重なり・横軸の間引き・文字の大きさ選び）41件 |
+| tests/charts_layout.py | 表と折れ線の配置の計算（目盛・数字の書式・欠けた値・数字の重なり・横軸の間引き・文字の大きさ選び）と、描いた文字・色・時刻の60件 |
 | tests/verify_negative.py | 完成 mp4 をわざと壊した5件を verify が見つけるか |
 | DESIGN.md | canvas 型と sheet の設計（ひ合意 2026/12/01）と、実装ステップ・レビューの記録 |
 | docs/table-linechart-design.md | table・linechart の設計（ひ合意 2026/12/28）と、実装で変えた点 |
@@ -258,7 +258,7 @@ canvas（図解。部品を座標と動きつきで自由に置く。設計の�
 - skill の canvas 手順（2026/12/14、ステップ5）：`check` のあと canvas のシーンごとに `sheet --draft` を見て構図を直す。直す往復は2回まで。確認を待って止まる（手順4）前に済ませる。
 - canvas のシーンの最後より後に落ち着く動き（2026/12/18、PR #3 の独立レビューの指摘）：enter・moves がシーンの最後（長さ − 0.3 秒＝ sheet の最後のコマ）より後に終わると、声の前は警告、描画前の再チェックではエラー。exit は調べない。それまでは lint も sheet も何も言わず、sheet は最後のコマに寄せていた。
 
-- 表と折れ線の型（2026/12/28、ひと合意。詳細は docs/table-linechart-design.md）：canvas に部品を足さず、専用の型を2つ足す。台本には中身だけを書き、配置は charts.py が決める。表の文字は自動で折り返さない（語の途中で切れて読みにくかったため）。折れ線の縦軸は 0 から始め、途中から始めるときは注記を自動で出す。新しい判定はすべてエラーで、警告は増やさない。
+- 表と折れ線の型（2026/12/28、ひと合意。詳細は docs/table-linechart-design.md）：canvas に部品を足さず、専用の型を2つ足す。台本には中身だけを書き、配置は charts.py が決める。表の文字は自動で折り返さない（語の途中で切れて読みにくかったため）。折れ線の縦軸は 0 から始め、途中から始めるときは注記を自動で出す。新しい判定はエラーにする。行や線がシーンの最後までに出そろうかだけは、canvas と同じく声の前は警告、描画の前はエラー。独立レビュー（別の Claude。Codex・Antigravity ではない）の必須1件・推奨7件は直した。
 
 ---
 
@@ -325,8 +325,8 @@ Windows（setup.ps1、2026/9/30 に実行確認）
 - 見出しが長く2行以上に折り返すと下線（y 340〜346）と重なって見えるが、lint は検出しない（既存7型と canvas で同じ）。
 - canvas を含む動画を、VOICEVOX の声で最後まで作った確認はまだない（ステップ2〜4はクラウドの Linux で仮の声の長さだけで確認）。Windows での確認は DESIGN.md 6章ステップ5の終わりの条件。
 - 表と折れ線を含む動画を、VOICEVOX の声で作った確認と、Windows・スマホの実機での見え方の確認はまだない。
-- 折れ線は、線と文字の重なりを lint で見ていない。最後のセリフが短い（約1.5秒未満）と、終わりの数字が出そろう前にシーンが終わるが、これも検出しない（bars も同じ）。
-- 折れ線で、2本の線が右端より手前の同じ所・近い値で終わると、数字どうしが重なって lint のエラーになる。自動ではずらさないので、線を減らすなどで避ける。
+- 最後のセリフが短いと、bars と list では要素が出そろう前にシーンが終わることがあるが、lint は調べない（調べるのは canvas・table・linechart だけ）。
+- 折れ線が混み合っていて、途中で終わる線の数字を置く場所がないと、lint のエラーになる。グラフを2つのシーンに分けて避ける。
 - 部品の上限 40 個は仮の値。実際の canvas シーンで描画速度を測り直す（DESIGN.md 7章）。
 - Windows（VOICEVOX 0.25.2 の HTTP API）と Linux（CORE 0.17.0）で、同じ台本でも声の長さがわずかに違う（opus55_full：Windows 141.3秒、Linux 140.7秒）。聞いた印象の差は未確認。
 - tests/compare_legacy.py は Windows では動かない（legacy/make_video.py のフォントの場所が Linux 固定のまま）。画素比較は Linux 側で行う前提。

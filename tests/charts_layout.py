@@ -71,6 +71,7 @@ check("zero=false なら途中から（注記あり）", ax([96, 98], zero=False
 check("負の値だけでも 0 を含む", ax([-3, -1]), (["−3", "0"], False))
 check("負の値だけで zero=false なら注記あり", ax([-98, -96], zero=False), (["−98.0", "−96.0"], True))
 check("zero=false でも 0 をまたぐなら注記なし", ax([-3, 4], zero=False), (["−4", "4"], False))
+check("zero=false で全部同じ 0.5 でも、負の目盛を出さない", ax([0.5, 0.5], zero=False), (["0.0", "1.5"], False))
 check("全部 0", ax([0, 0]), (["0.0", "1.0"], False))
 check("zero=false で全部同じ値", ax([5, 5], zero=False), (["4.0", "6.0"], True))
 texts = lambda sc: [it[2] for it in drawn(sc, 1e4)]
@@ -87,6 +88,8 @@ check("孤立した点も描く", dots(chart(SIX, [1, 2, None, 4, None, 6]), 1e4
 grow = chart(SIX, [1, 2, 3, 4, 5, 6])
 check("線は出る前・途中・後で点が増える", [dots(grow, t) for t in (0.1, 0.45, 5.0)], [0, 3, 6])
 check("伸びている途中で、線の端が次の点を越えない", max(b for _, b in data_lines(drawn(grow, 0.45))) < xs[3] + 6, True)
+reach = max(b for _, b in data_lines(drawn(grow, 0.45)))
+check("伸びている途中の線の端は、点と点の間にある", xs[2] + 12 < reach < xs[3] - 12, True)
 
 ends = lambda *v: [ln.label_y for ln in charts.chart_layout(chart(["a", "b"], *v)).lines]
 ys = sorted(ends([10, 50], [20, 50], [30, 50.5]))
@@ -96,15 +99,82 @@ check("下端に集まっても、グラフの下にはみ出さない", (max(ys
 check("離れていればずらさない", ends([10, 0], [20, 100]), [1090.0, 490.0])
 
 # ---------- 途中で終わる線の数字 ----------
-def mid(values):
-    L = charts.chart_layout(chart(list("abcd"), [1, 2, 3, 100], values))
-    x, y, anchor = charts._mid_label(L, L.lines[1])
+def mid(values, other=(1, 2, 3, 100)):
+    L = charts.chart_layout(chart(list("abcd"), list(other), values))
+    x, y, anchor, _ = L.lines[1].mid
     return anchor, y - L.lines[1].last[1]
+
+
+def boxes(sc):
+    """途中で終わる線の数字の範囲と、全部の線の1区間ごとの両端"""
+    L = charts.chart_layout(sc)
+    its = {it[2]: it[1] for it in drawn(sc, 1e4) if it[0] == "text"}
+    return [its[ln.end] for ln in L.lines if ln.mid], [(p, q) for ln in L.lines for p, q in zip(ln.pts, ln.pts[1:]) if p and q]
+
+
+def touches(box, p, q):
+    """線分を細かく刻んで、箱の中を通るか（charts.py とは別のやり方で確かめる）"""
+    return any(box[0] < p[0] + (q[0] - p[0]) * k / 200 < box[2] and box[1] < p[1] + (q[1] - p[1]) * k / 200 < box[3] for k in range(201))
 
 
 check("上がって終わる：点の上", mid([10, 50, 90, None]), ("mb", -22))
 check("下がって終わる：点の下", mid([90, 50, 40, None]), ("mt", 22))
-check("0 まで下がる：横軸の文字を避けて右上", mid([90, 50, 0, None]), ("lb", -14))
+check("0 まで下がる：横軸の文字を避けて右", mid([90, 50, 0, None], (60, 70, 80, 100)), ("lb", -14))
+check("近くが空いていなければ、離して引き出し線", charts.chart_layout(chart(list("abcd"), [1, 2, 3, 100], [90, 50, 0, None])).lines[1].mid[3] is not None, True)
+CROWD = chart(list("abcdefgh"), [10, 20, 30, 40, 50, 60, 70, 80], [80, 70, 60, 50, 40, None, None, None], [30, 32, 34, 36, 38, 38, 37, 36])
+bs, segs = boxes(CROWD)
+check("途中で終わる線の数字が、ほかの線にかからない", (len(bs), any(touches(b, p, q) for b in bs for p, q in segs)), (1, False))
+bs, _ = boxes(chart(list("abcd"), [1, 2, 3, 6], [1, 3, 4.9, None], [2, 4, 5, None]))
+check("同じ所で終わる2本の数字が重ならない", (len(bs), lint._overlap(*bs)), (2, False))
+
+# ---------- 描いた中身（取り違えると、間違った動画になる所） ----------
+class Colors(lint.Recorder):
+    """色も覚える記録係。seen = (種類, 文字, 色)"""
+    def __init__(self):
+        super().__init__()
+        self.seen = []
+
+    def text(self, xy, text, fill=None, **kw):
+        super().text(xy, text, **kw); self.seen.append(("text", text, fill))
+
+    def line(self, xy, fill=None, width=0, **kw):
+        super().line(xy, width=width); self.seen.append((f"line{width}", None, fill))
+
+
+def seen(sc, t=1e4, cues=(0.0, 10.0, 20.0)):
+    c = Colors()
+    {"table": charts.table, "linechart": charts.linechart}[sc.type](c, t, sc, list(cues), "出典")
+    return c
+
+
+THREE = chart(["1月", "2月", "3月"], [10, 20, 30], [30, 25, 5], [15, 50, None])
+c = seen(THREE)
+want = [charts.PALETTE[k] for k in ("acc", "blue", "warn")]
+check("凡例の色が線の色と同じ順", [f for k, _, f in c.seen if k == "line8"] == want, True)
+check("線の色（主役の acc は最後＝一番手前）", list(dict.fromkeys(f for k, _, f in c.seen if k == "line7")) == [want[1], want[2], want[0]], True)
+tx = lambda sc, **kw: [(it[2], it[1]) for it in seen(sc, **kw).items if it[0] == "text"]
+check("横軸の文字が左から x の順", [t for t, _ in sorted(((t, b) for t, b in tx(THREE) if t in THREE.x), key=lambda p: p[1][0])], ["1月", "2月", "3月"])
+check("終わりの数字が線の数だけ出る", [t for t, _ in tx(THREE) if t in ("30円", "5円", "50円")], ["5円", "50円", "30円"])
+check("単位と台本の注記が出る", [w in [t for t, _ in tx(sc)] for sc, w in [(THREE, "（円）"), (scene(4), scene(4).note.text)]], [True, True])
+mean = lambda b: (b[0] + b[2]) / 2
+by = dict(tx(THREE))
+check("右端の数字は、大きい値ほど上", by["30円"][1] < by["5円"][1], True)
+lead = lambda sc: sum(k == "line3" and f in charts.PALETTE.values() and f != charts.SUB for k, _, f in seen(sc).seen)
+check("ずらした数字・離した数字には引き出し線が付く", [lead(sc) for sc in (
+    chart(["a", "b"], [1, 50], [2, 50.5]), chart(list("abcd"), [1, 2, 3, 100], [90, 50, 0, None]), chart(["a", "b"], [1, 50], [2, 10]))], [1, 1, 0])
+later = scene(4, x=["1月", "2月"], series=[{"name": "線", "color": "acc", "values": [1, 2], "cue": 0, "delay": 3}])
+check("線は delay のぶん遅れる", [dots(later, t) for t in (2.5, 5.5)], [0, 2])
+late_note = scene(4, zero=False, note={"text": "※台本の注記", "cue": 1})
+check("自動の注記は、台本の注記を待たない", [[any(x == w and f != charts.BG for _, x, f in seen(late_note, t).seen) for w in (charts.CUT_NOTE, "※台本の注記")] for t in (5.0, 1e4)],
+      [[True, False], [True, True]])
+grid = scene(0, columns=[{"name": "甲"}, {"name": "乙", "highlight": True}, {"name": "丙"}],
+             rows=[{"label": "一", "cells": ["a", "b", "c"], "cue": 0}, {"label": "二", "cells": ["d", "e", "f"], "cue": 0, "delay": 4}])
+by = {t: b for t, b in tx(grid)}
+check("セルが自分の列の見出しの下にある", [abs(mean(by[h]) - mean(by[x])) < 3 for h, xs2 in (("甲", "ad"), ("乙", "be"), ("丙", "cf")) for x in xs2], [True] * 6)
+check("列は左から順", mean(by["一"]) < mean(by["甲"]) < mean(by["乙"]) < mean(by["丙"]), True)
+check("セルが自分の行にある", [abs(by[l][3] - by[x][3]) < 60 for l, xs2 in (("一", "abc"), ("二", "def")) for x in xs2], [True] * 6)
+check("行は delay のぶん遅れる", ["二" in dict(tx(grid, t=t)) for t in (3.5, 5.0)], [False, True])
+check("目立たせる列だけオレンジ", [t for k, t, f in seen(grid).seen if k == "text" and f == charts.ACC and t in "甲乙丙abcdef"], ["乙", "b", "e"])
 
 # ---------- 横軸の間引き ----------
 shown = lambda x: [x[i] for i in charts.chart_layout(chart(x, [1] * len(x))).shown]

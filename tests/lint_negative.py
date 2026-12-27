@@ -276,8 +276,12 @@ CHARTS = [
     ("字幕が4行になって表と重なる", FOUR_SUBS, "字幕枠と重なる"),
     ("数字が長くグラフの幅が足りない", chart(["1月", "2月"], [0, 1234567]), "グラフの幅が足りない"),
     ("数字が極端に長い", chart(["1月", "2月"], [-99999999999.25, 99999999999.25]), "グラフの幅が足りない"),
-    ("横軸の文字が長すぎる", chart(["とても長い横軸の文字その一です。まだ続きます", "とても長い横軸の文字その二です。まだ続きます"], [1, 2]), "横にはみ出し"),
+    ("横軸の文字が長すぎる", chart(["とても長い横軸の文字その一です。まだ続きます", "とても長い横軸の文字その二です。まだ続きます"], [1, 2]), "横軸の両端の文字が長く"),
     ("横軸の年の間隔が違う", chart(YEARS([2000, 2010, 2015]), [1, 2, 3]), "年の間隔がそろっていない"),
+    ("横軸の年が逆順", chart(YEARS([2020, 2019, 2018]), [1, 2, 3]), "古い順に並んでいない"),
+    ("横軸に同じ年が続く", chart(YEARS([2020, 2020, 2020]), [1, 2, 3]), "古い順に並んでいない"),
+    ("2本の線の値が全部同じ", chart(["1月", "2月"], [1, 2], [1, 2]), "「線0」と「線1」の値が全部同じ"),
+    ("表に絵文字", one(0, rows=[{"label": "項目", "cells": ["✅", "○", "×"], "cue": 0}] * 2), "フォントにない文字 ✅"),
     ("凡例が横にはみ出す", one(2, series=[{**s, "name": "とても長いサービスの名前です"} for s in charts_base["scenes"][2]["series"]]),
      "横にはみ出し"),
     ("正常：年の間隔が5年ずつ", chart(YEARS([2000, 2005, 2010]), [1, 2, 3]), None),
@@ -287,6 +291,12 @@ CHARTS = [
     ("正常：近い値が3つ", chart(["1月", "2月"], [10, 50], [20, 50], [30, 50.5]), None),
     ("正常：0 まで下がって途中で終わる線", chart(["1月", "2月", "3月", "4月"], [1, 2, 3, 4], [4, 2, 0, None]), None),
     ("正常：最後の1つ前で終わる線", chart(list("abcdefghijkl"), [-50.5] * 12, [12.5] * 11 + [None]), None),
+    ("正常：右端が 0 で、単位と横軸の文字の背が高い", chart(["2024年度", "2025年度", "2026年度"], [3, 2, 0], unit="億円"), None),
+    ("正常：横軸の最初の文字が長い", chart(["第1四半期", "第2四半期", "第3四半期"], [1, 2, 3]), None),
+    ("正常：横軸の最後の文字が長く、数字が短い", chart(["第1四半期", "第2四半期", "第3四半期"], [1, 2, 3], unit=None), None),
+    ("正常：2点目が最大で終わる線", chart(list("abcdefgh"), [10, 100] + [None] * 6, [5] * 8, unit="万人"), None),
+    ("正常：同じ所で終わる近い値", chart(list("abcd"), [1, 3, 4.9, None], [2, 4, 5, None]), None),
+    ("正常：○×△✓", one(0, rows=[{"label": "項目", "cells": ["○", "×", "△"], "cue": 0}, {"label": "項目", "cells": ["✓", None, "◎"], "cue": 0}]), None),
     ("正常：単位と注記なし", chart(["1月", "2月"], [1, 2], unit=None, note=None), None),
 ]
 hng = 0
@@ -298,5 +308,29 @@ for name, d, key in CHARTS + [(f"正常：見本 {k}", one(k), None) for k in ra
     else:
         hng += 1
         print(f"[NG] charts {name}: エラー {errors[:3]} / 警告 {warns[:2]}")
-print(f"charts: {len(CHARTS) + 5 - hng}/{len(CHARTS) + 5} 件が期待どおり")
+# 実際の声が短く、最後の行や線がシーンの最後までに出そろわない（6行を 0.6 秒ずつずらす。セリフ1つ 1.5 秒）
+SLOW = one(0, rows=[{"label": "項目", "cells": ["a", "b", "c"], "cue": 0, "delay": 0.6 * i} for i in range(6)])
+SLOW["scenes"][0]["lines"] = SLOW["scenes"][0]["lines"][:1]
+SLOW["scenes"][0].pop("note", None)
+SLOW_LINE = chart(["1月", "2月"], [1, 2], note=None)
+SLOW_LINE["scenes"][0]["lines"] = SLOW_LINE["scenes"][0]["lines"][:1]
+SLOW_LINE["scenes"][0]["series"][0]["delay"] = 1.5
+LATE = [
+    ("行が出そろわない（実際の長さ：エラー）", SLOW, "actual", [[1.5]], "error", "rows[5] が出そろうのは"),
+    ("行が間に合う（3秒）", SLOW, "actual", [[3.0]], None, None),
+    ("線が出そろわない（実際の長さ：エラー）", SLOW_LINE, "actual", [[1.5]], "error", "series[0]「線0」 が出そろうのは"),
+    ("線が間に合う（3秒）", SLOW_LINE, "actual", [[3.0]], None, None),
+    ("行が出そろわない（仮の長さ：警告）", one(0, lines=SLOW["scenes"][0]["lines"], note=None,
+        rows=[{"label": "項目", "cells": ["a", "b", "c"], "cue": 0, "delay": 5.0 * i} for i in range(2)]), "draft", None, "warn", "rows[1] が出そろうのは"),
+]
+for name, d, mode, durs, kind, key in LATE:
+    errors, warns = run(d, mode, durs)
+    got = {"error": errors, "warn": warns}
+    if (not errors and not warns) if kind is None else (any(key in m for m in got[kind]) and (kind == "error" or not errors)):
+        print(f"[OK] charts {name}: {got[kind][0] if kind else 'エラー・警告なし'}")
+    else:
+        hng += 1
+        print(f"[NG] charts {name}: エラー {errors[:3]} / 警告 {warns[:2]}")
+total = len(CHARTS) + 5 + len(LATE)
+print(f"charts: {total - hng}/{total} 件が期待どおり")
 sys.exit(1 if ng or cng or hng else 0)

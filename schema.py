@@ -297,7 +297,7 @@ class LineSeries(Timed):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     name: OneLine
     color: LineColor
-    values: list[Optional[Annotated[float, Field(gt=-1e12, lt=1e12)]]]    # x と同じ個数
+    values: list[Optional[Annotated[float, Field(strict=True, gt=-1e12, lt=1e12)]]]    # x と同じ個数
 
     @model_validator(mode="after")
     def check_values(self):
