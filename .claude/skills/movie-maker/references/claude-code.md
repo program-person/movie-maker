@@ -29,7 +29,7 @@ Invoke-RestMethod http://127.0.0.1:50021/version
 
 - 置き場所：`scripts\<英数字の名前>.json`。中間ファイルは `build\<名前>\` にできる。
 - `.venv\Scripts\python.exe build.py check scripts\<名前>.json` が通るまで直す。
-- canvas のシーンがあれば、シーンごとにコマの一覧を作って Read で見る：
+- canvas・table・linechart のシーンがあれば、シーンごとにコマの一覧を作って Read で見る：
   `.venv\Scripts\python.exe build.py sheet scripts\<名前>.json <シーン番号> build\sheet_<シーン番号>.png --draft`
   見る点と直し方は SKILL.md の「canvas の構図を見て直す」。
 - 確認待ちで止まるときは、台本のパスを示し、事実の一覧を本文に書く。

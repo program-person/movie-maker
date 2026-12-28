@@ -11,6 +11,8 @@ base = json.loads((ROOT / "samples/opus55_full.json").read_text(encoding="utf-8"
 Script.model_validate(base)
 cbase = json.loads((ROOT / "samples/canvas_demo.json").read_text(encoding="utf-8"))
 Script.model_validate(cbase)
+hbase = json.loads((ROOT / "samples/charts_demo.json").read_text(encoding="utf-8"))
+Script.model_validate(hbase)
 S = lambda d, i: d["scenes"][i]      # 0 hook, 1 tier, 2 bars, 3 price, 4 cards, 5-7 list, 8 end
 
 CASES = [
@@ -71,14 +73,53 @@ CANVAS = [
         [{**E(d, 1, 0), "id": f"x{k}"} for k in range(36)])),
 ]
 
+# table・linechart（docs/table-linechart-design.md）。charts_demo.json を壊す
+TB = lambda d: d["scenes"][0]                       # 3列×5行の表
+LC = lambda d: d["scenes"][2]                       # 2本×6点の折れ線
+CHARTS = [
+    ("セルの個数違い", lambda d: TB(d)["rows"][0].update(cells=["0円", "1円"])),
+    ("行が1つ", lambda d: TB(d).update(rows=TB(d)["rows"][:1])),
+    ("行が7つ", lambda d: TB(d)["rows"].extend(TB(d)["rows"][:2])),
+    ("列が4つ", lambda d: [TB(d)["columns"].append({"name": "x"}), [r["cells"].append("x") for r in TB(d)["rows"]]]),
+    ("目立たせる列が2つ", lambda d: TB(d)["columns"][0].update(highlight=True)),
+    ("3行のセル", lambda d: TB(d)["rows"][0].update(cells=["a\nb\nc", "x", "x"])),
+    ("空の行があるセル", lambda d: TB(d)["rows"][0].update(cells=["a\n", "x", "x"])),
+    ("空文字のセル", lambda d: TB(d)["rows"][0].update(cells=["", "x", "x"])),
+    ("空白だけのセル", lambda d: TB(d)["rows"][0].update(cells=["　", "x", "x"])),
+    ("行の cue が範囲外", lambda d: TB(d)["rows"][0].update(cue=3)),
+    ("note の cue が範囲外", lambda d: TB(d)["note"].update(cue=3)),
+    ("値の個数違い", lambda d: LC(d)["series"][0].update(values=[1, 2, 3])),
+    ("値が1つだけの線", lambda d: LC(d)["series"][0].update(values=[1] + [None] * 5)),
+    ("値が全部 null の線", lambda d: LC(d)["series"][0].update(values=[None] * 6)),
+    ("横軸が1点", lambda d: [LC(d).update(x=["1月"]), [s.update(values=[1]) for s in LC(d)["series"]]]),
+    ("横軸が13点", lambda d: [LC(d).update(x=list("abcdefghijklm")), [s.update(values=[1] * 13) for s in LC(d)["series"]]]),
+    ("線が4本", lambda d: LC(d).update(series=[{**LC(d)["series"][0], "color": k} for k in ("acc", "blue", "warn", "fg")])),
+    ("同じ色が2回", lambda d: LC(d)["series"][1].update(color="acc")),
+    ("card の色", lambda d: LC(d)["series"][1].update(color="card")),
+    ("値が NaN", lambda d: LC(d)["series"][0]["values"].__setitem__(0, float("nan"))),
+    ("値が無限大", lambda d: LC(d)["series"][0]["values"].__setitem__(0, float("inf"))),
+    ("値が1兆", lambda d: LC(d)["series"][0]["values"].__setitem__(0, 1e12)),
+    ("値が −1兆", lambda d: LC(d)["series"][0]["values"].__setitem__(0, -1e12)),
+    ("値が文字列", lambda d: LC(d)["series"][0]["values"].__setitem__(0, "12")),
+    ("値が true", lambda d: LC(d)["series"][0]["values"].__setitem__(0, True)),
+    ("小数3桁", lambda d: LC(d)["series"][0]["values"].__setitem__(0, 1.234)),
+    ("線の cue が範囲外", lambda d: LC(d)["series"][0].update(cue=2)),
+    ("横軸の文字に改行", lambda d: LC(d)["x"].__setitem__(0, "1\n月")),
+    ("線の名前に改行", lambda d: LC(d)["series"][0].update(name="A\nB")),
+    ("単位に改行", lambda d: LC(d).update(unit="万\n人")),
+    ("折れ線の注記に改行", lambda d: LC(d).update(note={"text": "※a\nb", "cue": 0})),
+    ("単位が4文字", lambda d: LC(d).update(unit="百万人分")),
+]
+
 ng = 0
-for name, mutate, b in [(n, m, base) for n, m in CASES] + [(f"canvas：{n}", m, cbase) for n, m in CANVAS]:
+for name, mutate, b in ([(n, m, base) for n, m in CASES] + [(f"canvas：{n}", m, cbase) for n, m in CANVAS]
+                        + [(f"charts：{n}", m, hbase) for n, m in CHARTS]):
     d = copy.deepcopy(b); mutate(d)
     try:
         Script.model_validate(d); print(f"[NG] {name}: 通ってしまった"); ng += 1
     except ValidationError as e:
         err = e.errors()[0]
         print(f"[OK] {name}: {'.'.join(map(str, err['loc']))} → {err['msg']}")
-total = len(CASES) + len(CANVAS)
+total = len(CASES) + len(CANVAS) + len(CHARTS)
 print(f"{total - ng}/{total} 件を弾いた")
 sys.exit(1 if ng else 0)

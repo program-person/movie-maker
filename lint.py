@@ -3,7 +3,8 @@
   python3 lint.py 台本.json      # build.py check / voice からも呼ばれる
 
 エラー（止める）：画面の安全範囲からのはみ出し／本文と字幕枠の重なり／文字どうしの重なり／
-                  文字がカードや枠の境界をまたぐ
+                  文字がカードや枠の境界をまたぐ／表の文字がセルに入らない／折れ線の幅が足りない・年の間隔がずれている／
+                  表・折れ線に、フォントにない文字がある
 警告（表示だけ）：行頭禁則／speak に残った英字
 
 描画関数は変えず、描画の受け口（ImageDraw）を「描いた位置を記録してから本物に渡す」記録係に差し替えて、
@@ -15,6 +16,7 @@ canvas 型（DESIGN.md 5.6）は部品が動いたり消えたりするので、
   エラー、2つの部品の関係で決まる判定（文字の重なり・枠またぎ）と cue をまたぐ動きの順番、
   シーンの最後より後に落ち着く動きは警告
 - scene / all の描画の前（recheck）：合成済みの実際の長さで、すべてをエラーとして調べ直す
+表と折れ線も、行や線がシーンの最後までに出そろうかを、同じように仮の長さ（警告）と実際の長さ（エラー）で調べる
 """
 import re
 import sys
@@ -22,6 +24,7 @@ import sys
 from PIL import Image, ImageDraw
 
 import canvas
+import charts
 import schema
 from draw import W, H, BG, X0, X1, NO_HEAD, subtitle, header, credit
 from scenes import RENDERERS
@@ -130,12 +133,15 @@ def lint_scene(script, s):
                 errors.append(f"{tag}: 「{_short(txt)}」が枠からはみ出す（文字 y {box[1]:.0f}〜{box[3]:.0f}／"
                               f"x {box[0]:.0f}〜{box[2]:.0f}、枠 y {rb[1]:.0f}〜{rb[3]:.0f}／x {rb[0]:.0f}〜{rb[2]:.0f}）")
 
-    # 5) 行頭禁則（描かれた各行の先頭。本文と字幕の両方）
+    # 5) 表・折れ線：セルに入らない、グラフの幅が足りないなど
+    errors += [f"{tag}: {m}" for m in charts.problems(sc)]
+
+    # 6) 行頭禁則（描かれた各行の先頭。本文と字幕の両方）
     for kind, box, txt, _ in body + [it for items in subs for it in items]:
         if txt and txt[0] in NO_HEAD:
             warns.append(f"{tag}: 行頭に「{txt[0]}」がある行「{_short(txt)}」")
 
-    # 6) speak の英字
+    # 7) speak の英字
     warns += _speak_warns(sc, tag)
     return errors, warns
 
@@ -352,30 +358,40 @@ def lint_canvas(script, s, sc_t, final):
     return errors, w + _speak_warns(sc, tag)
 
 
+def _late(s, sc, sc_t):
+    """表・折れ線で、シーンの最後（sheet の最後のコマ）までに出そろわない行や線（ほかの型なら空）"""
+    from build import SHEET_TAIL
+    return [f"scene {s}({sc.type}): {m}" for m in charts.late(sc, sc_t, SHEET_TAIL)]
+
+
 def recheck(script, tl):
     """描画の前の再チェック（DESIGN.md 5.6）：合成済みの実際の長さ（tl は build.make_timeline の結果）で
-    canvas のシーンをすべてエラーとして調べ直す。既存の7型は時刻で結果が変わらないので調べない"""
+    canvas のシーンをすべてエラーとして調べ直す。表と折れ線は、シーンの最後までに出そろうかだけを調べる。
+    ほかの7型は調べない"""
     errors = []
     for s, sc in enumerate(script.scenes):
         if sc.type == "canvas":
             errors += lint_canvas(script, s, tl[s], final=True)[0]
+        else:
+            errors += _late(s, sc, tl[s])
     return errors
 
 
 def recheck_report(script, tl):
     errors = recheck(script, tl)
     for e in errors: print(f"[エラー] {e}")
-    n = sum(sc.type == "canvas" for sc in script.scenes)
-    if n:
-        print(f"描画前の再チェック（実際の声の長さ・canvas {n} シーン）: エラー {len(errors)} 件")
+    kinds = [sc.type for sc in script.scenes]
+    done = "、".join(f"{k} {kinds.count(k)} シーン" for k in ("canvas", *charts.PROBLEMS) if k in kinds)
+    if done:
+        print(f"描画前の再チェック（実際の声の長さ・{done}）: エラー {len(errors)} 件")
     return not errors
 
 
 def lint(script):
-    """声を作る前のチェック。canvas はセリフを仮に1つ3秒とした時刻で調べる"""
+    """声を作る前のチェック。canvas・表・折れ線の時刻は、セリフを仮に1つ3秒として調べる"""
     tl = None
-    if any(sc.type == "canvas" for sc in script.scenes):
-        from build import draft_timeline      # canvas があるときだけ（build は lint を使うので、ここで読み込む）
+    if any(sc.type in ("canvas", *charts.PROBLEMS) for sc in script.scenes):
+        from build import draft_timeline      # 要るときだけ（build は lint を使うので、ここで読み込む）
         tl, _ = draft_timeline(script)
     errors, warns = [], []
     for s, sc in enumerate(script.scenes):
@@ -383,6 +399,8 @@ def lint(script):
             e, w = lint_canvas(script, s, tl[s], final=False)
         else:
             e, w = lint_scene(script, s)
+            if sc.type in charts.PROBLEMS:
+                w += [f"{m}（仮の長さでの判定。実際の声の長さで描画の前に調べ直す）" for m in _late(s, sc, tl[s])]
         errors += e; warns += w
     return errors, warns
 
